@@ -166,9 +166,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         slug: 'customize-panel',
         title: 'The Customize panel',
-        summary: 'Schema-driven inspector for every widget prop and section color override.',
+        summary: 'Universal free styling controls: Content, Typography, Colors, per-side Spacing, Size, Border & radius, and Reset to defaults.',
         sections: [
-          { heading: 'Always free', body: 'All edits inside the Inspector, Styles, Header, Footer, and Settings panels cost 0 credits and autosave to your working draft.' },
+          { heading: 'Always free & shows real rendered values', body: 'Everything in Customize costs 0 credits (credits only apply to AI generation and AI edits). The panel reads the live rendered CSS values from the canvas—including colors or sizes previously set by AI—so there is never any guesswork.' },
+          { heading: 'Content & Typography', body: 'Edit text live with Content (including bold, italic, underline, lists, and Rewrite with AI), plus Typography controls for Font, Size (e.g. 5rem or 32px), Weight, Line height, Letter spacing, Normal/Italic style, 4-way Alignment (Left/Center/Right/Justify), Case (Aa/AA/aa), and Decoration (U/S/Ō).' },
+          { heading: 'Colors, Spacing, Size & Border', body: 'Customize Text & Background colors (swatch, hex, or transparent), set independent top/right/bottom/left Padding (inside) and Margin (outside), constrain Width / Max-w / Height, adjust Border width, corner Radius, and color, or click Reset to defaults.' },
         ],
       },
       {
@@ -216,7 +218,9 @@ export const HELP_CATEGORIES: HelpCategory[] = [
     articles: [
       { slug: 'change-headline-color', title: 'Change a section’s colors', summary: 'Override Accent or Background per section without breaking global tokens.', sections: [{ heading: 'Theme cascade', body: 'Global Design Tokens -> Section Theme Override -> Widget Props. Reset any section override in one click.' }] },
       { slug: 'text-and-fonts', title: 'Typography & custom fonts', summary: 'Select built-in heading/body fonts or specify custom font families.', sections: [{ heading: 'Type ramp', body: 'All widgets read --sc-heading-font and --sc-body-font so changing fonts updates every section consistently.' }] },
-      { slug: 'spacing-padding-margin', title: 'Spacing: padding & margin', summary: 'Adjust global default spacing or per-section vertical/horizontal padding.', sections: [{ heading: 'Section spacing', body: 'Open Inspector -> Section -> Spacing to tune vertical and horizontal padding sliders from 0 to 120px.' }] },
+      { slug: 'text-styling', title: 'Text styling', summary: 'Format headings and paragraphs with font, size, weight, line height, spacing, alignment, case, and decoration.', sections: [{ heading: 'Typography controls', body: 'Select any text element and open Customize -> Typography to adjust Font, Size (px/rem), Weight, Line height, Letter spacing, Style (Normal/Italic), 4-way Alignment, Case (Aa/AA/aa), and Decoration.' }] },
+      { slug: 'colors-borders-radius', title: 'Colors, borders & radius', summary: 'Pick swatches or paste hex codes for text, background, border width, border color, and rounded corners.', sections: [{ heading: 'Colors & Borders', body: 'Set Text and Background colors (or transparent), add border width and color, round corners with Radius, or click Reset to defaults anytime.' }] },
+      { slug: 'spacing-padding-margin', title: 'Spacing: padding & margin', summary: 'Set independent top, right, bottom, and left padding (inside) and margin (outside).', sections: [{ heading: 'Per-side T / R / B / L controls', body: 'Padding controls space inside an element; margin controls space outside it. Use T, R, B, L fields in Customize -> Spacing to adjust each side independently.' }] },
       { slug: 'colors-contrast', title: 'Colors & WCAG contrast checks', summary: 'Automatic contrast warnings in Story styles.', sections: [{ heading: 'Accessibility guardrails', body: 'Story styles checks text-vs-background (4.5:1) and accent-vs-background (3.0:1) ratios and warns if a custom palette is hard to read.' }] },
       { slug: 'section-backgrounds', title: 'Section backgrounds & transitions', summary: 'None, solid color, gradient, or background image + 7 scroll transitions.', sections: [{ heading: 'Transitions', body: 'Choose Default, Expand, Fade up, Slide in, Zoom out, Wipe, or Tilt per section.' }] },
       { slug: 'per-element-vs-story-design', title: 'Per-section vs. story-wide design', summary: 'How overrides interact when switching themes.', sections: [{ heading: 'Predictable inheritance', body: 'Sections without overrides inherit changes from Story styles immediately.' }] },

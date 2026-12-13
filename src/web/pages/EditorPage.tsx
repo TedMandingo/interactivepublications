@@ -70,6 +70,65 @@ const MORE_KINDS = [
   'Campaign plan', 'Executive summary', 'Improvement plan',
 ];
 
+const SAFE_POS_CSS_RE = /^(?:auto|none|inherit|normal|0|\d{1,4}(?:\.\d+)?(?:px|rem|em|%|vw|vh|ch)?)$/i;
+const SAFE_SIGNED_CSS_RE = /^(?:auto|none|inherit|normal|0|-?\d{1,4}(?:\.\d+)?(?:px|rem|em|%|vw|vh|ch)?)$/i;
+const SAFE_COLOR_CSS_RE = /^(?:transparent|#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+
+function CssFieldInput({
+  value,
+  placeholder,
+  title,
+  style,
+  validate,
+  onCommit,
+}: {
+  value: string;
+  placeholder?: string;
+  title?: string;
+  style?: React.CSSProperties;
+  validate: (v: string) => boolean;
+  onCommit: (val: string | undefined) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setDraft(value);
+  }, [value, focused]);
+
+  return (
+    <input
+      className="input"
+      title={title}
+      placeholder={placeholder}
+      style={{ padding: '0.28rem 0.45rem', fontSize: '0.74rem', ...style }}
+      value={focused ? draft : value}
+      onFocus={() => {
+        setDraft(value);
+        setFocused(true);
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const trimmed = draft.trim();
+        if (!trimmed) {
+          onCommit(undefined);
+        } else if (validate(trimmed)) {
+          onCommit(trimmed);
+        } else {
+          setDraft(value);
+        }
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        const trimmed = next.trim();
+        if (!trimmed) onCommit(undefined);
+        else if (validate(trimmed)) onCommit(trimmed);
+      }}
+    />
+  );
+}
+
 export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -85,6 +144,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [confirmDeleteSecId, setConfirmDeleteSecId] = useState<string | null>(null);
   const [confirmDeletePart, setConfirmDeletePart] = useState<{ sectionId: string; partPath: string } | null>(null);
   const [dragImageIdx, setDragImageIdx] = useState<number | null>(null);
+  const [computedStyles, setComputedStyles] = useState<Record<string, string> | null>(null);
+  const contentInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [openHistoryMenuId, setOpenHistoryMenuId] = useState<string | null>(null);
 
   // Original 2-pane left sidebar state
@@ -172,6 +233,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         setSelectedSubPart(null);
         setConfirmDeleteSecId(null);
         setConfirmDeletePart(null);
+        setComputedStyles(null);
         setOpenHistoryMenuId(null);
       })
       .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Failed to load story'));
@@ -290,6 +352,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     setSelectedSubPart(null);
     setConfirmDeleteSecId(null);
     setConfirmDeletePart(null);
+    setComputedStyles(null);
     iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: '', partPath: '' }, '*');
     if (nextPanel) setLeftPanel(nextPanel);
     else if (leftPanel === 'inspector') setLeftPanel('sections');
@@ -905,11 +968,34 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         ),
       },
       {
-        label: `Styled ${formatPartLabel(partPath)}`,
+        label: `Styled ${partPath === '__root__' ? getWidgetLabel(sec) : formatPartLabel(partPath)}`,
         detail: styleLabel,
         kind: 'style',
         sectionId,
         controlKey: `sec:${sectionId}:part:${partPath}:style:${styleLabel}`,
+      },
+    );
+  };
+
+  const resetTargetStyles = (sectionId: string, targetKey: string) => {
+    if (!page) return;
+    const sec = page.sections.find((s) => s.id === sectionId);
+    if (!sec || !sec.widget.partStyles?.[targetKey]) return;
+    const nextPartStyles = { ...sec.widget.partStyles };
+    delete nextPartStyles[targetKey];
+    commitPage(
+      {
+        ...page,
+        sections: page.sections.map((s) =>
+          s.id === sectionId
+            ? { ...s, widget: { ...s.widget, partStyles: Object.keys(nextPartStyles).length ? nextPartStyles : undefined } }
+            : s,
+        ),
+      },
+      {
+        label: `Reset ${targetKey === '__root__' ? getWidgetLabel(sec) : formatPartLabel(targetKey)} to defaults`,
+        kind: 'style',
+        sectionId,
       },
     );
   };
@@ -920,6 +1006,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
       type?: string;
       sectionId?: string;
       partPath?: string | null;
+      styles?: Record<string, string>;
       text?: string;
       direction?: number;
       fromSectionId?: string;
@@ -928,7 +1015,11 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
       targetPart?: string;
       position?: 'before' | 'after';
     };
-    if (msg.type === 'sc:select-section' && typeof msg.sectionId === 'string') {
+    if (msg.type === 'sc:computed-styles' && msg.styles && typeof msg.styles === 'object') {
+      if (msg.sectionId === selectedSecId) {
+        setComputedStyles(msg.styles);
+      }
+    } else if (msg.type === 'sc:select-section' && typeof msg.sectionId === 'string') {
       setSelectedSecId(msg.sectionId);
       setSelectedSubPart(typeof msg.partPath === 'string' && msg.partPath ? msg.partPath : null);
       setConfirmDeleteSecId(null);
@@ -1303,10 +1394,370 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     );
   };
 
+  const renderUniversalStyleSections = (targetKey: string, opts: { compactRoot?: boolean } = {}) => {
+    if (!selectedSec || !selectedDef) return null;
+    const st: PartStyle = selectedSec.widget.partStyles?.[targetKey] ?? {};
+    const cs = computedStyles ?? {};
+    const curFont = st.fontFamily || SUPPORTED_FONTS.find((f) => (cs.fontFamily || '').toLowerCase().includes(f.toLowerCase())) || 'inherit';
+    const curColor = st.color || (cs.color && cs.color.startsWith('#') ? cs.color : page.design.textColor);
+    const curBg = st.backgroundColor || (cs.backgroundColor && cs.backgroundColor.startsWith('#') ? cs.backgroundColor : '');
+    const curBorderColor = st.borderColor || (cs.borderColor && cs.borderColor.startsWith('#') ? cs.borderColor : '#3b82f6');
+    const curWeight = st.fontWeight || (['400', '500', '600', '700', '800'].includes(cs.fontWeight || '') ? (cs.fontWeight as PartStyle['fontWeight']) : '600');
+    const curAlign = st.textAlign || (['left', 'center', 'right', 'justify'].includes(cs.textAlign || '') ? (cs.textAlign as PartStyle['textAlign']) : 'left');
+    const curTransform = st.textTransform || (['none', 'capitalize', 'uppercase', 'lowercase'].includes(cs.textTransform || '') ? (cs.textTransform as PartStyle['textTransform']) : 'none');
+    const curDecoration = st.textDecoration || (['none', 'underline', 'line-through', 'overline'].includes(cs.textDecoration || '') ? (cs.textDecoration as PartStyle['textDecoration']) : 'none');
+    const curItalic = (st.fontStyle ?? cs.fontStyle) === 'italic';
+
+    const setStyle = (patch: Partial<PartStyle>, label: string) => updatePartStyle(selectedSec.id, targetKey, patch, label);
+
+    return (
+      <div style={{ display: 'grid', gap: '0.6rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem' }}>
+          <span className="pill" style={{ borderColor: 'rgba(34, 197, 94, 0.45)', color: '#86efac' }}>Free · 0 credits</span>
+          {computedStyles && (
+            <span className="muted" style={{ fontSize: '0.68rem' }} title="Live computed values from rendered canvas">
+              Live rendered values
+            </span>
+          )}
+        </div>
+
+        {/* TYPOGRAPHY */}
+        <details open={!opts.compactRoot} style={{ background: 'var(--surface)', padding: '0.6rem 0.7rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>TYPOGRAPHY</span>
+            <a href="/help/customizing/text-styling" target="_blank" rel="noreferrer" className="muted" style={{ fontSize: '0.7rem' }} onClick={(e) => e.stopPropagation()} title="Text styling guide">?</a>
+          </summary>
+          <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.55rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: '0.4rem' }}>
+              <div>
+                <label className="label">Font</label>
+                <select className="select" value={curFont} onChange={(e) => setStyle({ fontFamily: e.target.value }, 'fontFamily')}>
+                  <option value="inherit">Inherit ({page.design.headingFont})</option>
+                  {SUPPORTED_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="label">Size</label>
+                <CssFieldInput
+                  value={st.fontSize !== undefined ? String(st.fontSize) : ''}
+                  placeholder={cs.fontSize || '20px'}
+                  title="Font size (e.g. 5rem, 32px)"
+                  validate={(v) => SAFE_POS_CSS_RE.test(v)}
+                  onCommit={(v) => setStyle({ fontSize: v }, 'fontSize')}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.35rem' }}>
+              <div>
+                <label className="label">Weight</label>
+                <select className="select" value={curWeight} onChange={(e) => setStyle({ fontWeight: e.target.value as PartStyle['fontWeight'] }, 'fontWeight')}>
+                  <option value="400">Regular</option>
+                  <option value="500">Medium</option>
+                  <option value="600">Semibold</option>
+                  <option value="700">Bold</option>
+                  <option value="800">Extra</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Line height</label>
+                <CssFieldInput
+                  value={st.lineHeight || ''}
+                  placeholder={cs.lineHeight || '1.3'}
+                  title="Line height (e.g. 1.05 or 32px)"
+                  validate={(v) => SAFE_POS_CSS_RE.test(v)}
+                  onCommit={(v) => setStyle({ lineHeight: v }, 'lineHeight')}
+                />
+              </div>
+              <div>
+                <label className="label">Spacing</label>
+                <CssFieldInput
+                  value={st.letterSpacing || ''}
+                  placeholder={cs.letterSpacing || '0em'}
+                  title="Letter spacing (e.g. 0.02em)"
+                  validate={(v) => SAFE_SIGNED_CSS_RE.test(v)}
+                  onCommit={(v) => setStyle({ letterSpacing: v }, 'letterSpacing')}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
+              <span className="label" style={{ margin: 0 }}>Style</span>
+              <div style={{ display: 'inline-flex', background: 'var(--bg)', padding: 2, borderRadius: 7, border: '1px solid var(--border)' }}>
+                <button type="button" className={`btn btn-sm ${!curItalic ? 'btn-primary' : ''}`} style={{ border: 0, padding: '0.18rem 0.5rem', fontSize: '0.7rem' }} onClick={() => setStyle({ fontStyle: 'normal' }, 'fontStyle')}>Normal</button>
+                <button type="button" className={`btn btn-sm ${curItalic ? 'btn-primary' : ''}`} style={{ border: 0, padding: '0.18rem 0.5rem', fontSize: '0.7rem', fontStyle: 'italic' }} onClick={() => setStyle({ fontStyle: 'italic' }, 'fontStyle')}>Italic</button>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.25rem' }}>
+              {([
+                ['left', 'Left'],
+                ['center', 'Center'],
+                ['right', 'Right'],
+                ['justify', 'Justify'],
+              ] as const).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`btn btn-sm ${curAlign === val ? 'btn-primary' : ''}`}
+                  style={{ fontSize: '0.68rem', padding: '0.22rem 0.2rem' }}
+                  onClick={() => setStyle({ textAlign: val }, 'textAlign')}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.25rem' }}>
+              {([
+                ['none', '—', 'Default case'],
+                ['capitalize', 'Aa', 'Title Case'],
+                ['uppercase', 'AA', 'UPPERCASE'],
+                ['lowercase', 'aa', 'lowercase'],
+              ] as const).map(([val, lbl, tip]) => (
+                <button
+                  key={val}
+                  type="button"
+                  title={tip}
+                  className={`btn btn-sm ${curTransform === val ? 'btn-primary' : ''}`}
+                  style={{ fontSize: '0.7rem', padding: '0.22rem 0.2rem' }}
+                  onClick={() => setStyle({ textTransform: val }, 'textTransform')}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.25rem' }}>
+              {([
+                ['none', '—', 'None'],
+                ['underline', 'U', 'Underline'],
+                ['line-through', 'S', 'Strikethrough'],
+                ['overline', 'Ō', 'Overline'],
+              ] as const).map(([val, lbl, tip]) => (
+                <button
+                  key={val}
+                  type="button"
+                  title={tip}
+                  className={`btn btn-sm ${curDecoration === val ? 'btn-primary' : ''}`}
+                  style={{ fontSize: '0.7rem', padding: '0.22rem 0.2rem', textDecoration: val === 'none' ? undefined : val }}
+                  onClick={() => setStyle({ textDecoration: val }, 'textDecoration')}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+        </details>
+
+        {/* COLORS */}
+        <details open={!opts.compactRoot} style={{ background: 'var(--surface)', padding: '0.6rem 0.7rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>COLORS</span>
+            <a href="/help/customizing/colors-borders-radius" target="_blank" rel="noreferrer" className="muted" style={{ fontSize: '0.7rem' }} onClick={(e) => e.stopPropagation()} title="Colors guide">?</a>
+          </summary>
+          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+              <label className="label" style={{ margin: 0, width: 66 }}>Text</label>
+              <input
+                type="color"
+                value={curColor.startsWith('#') ? curColor : '#ffffff'}
+                onChange={(e) => setStyle({ color: e.target.value }, 'color')}
+              />
+              <CssFieldInput
+                value={st.color || ''}
+                placeholder={cs.color || page.design.textColor}
+                title="Text color hex (#rrggbb)"
+                validate={(v) => SAFE_COLOR_CSS_RE.test(v)}
+                onCommit={(v) => setStyle({ color: v }, 'color')}
+              />
+              {st.color && (
+                <button type="button" className="btn btn-sm" style={{ padding: '0.2rem 0.4rem' }} title="Clear text color" onClick={() => setStyle({ color: undefined }, 'color')}>&times;</button>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+              <label className="label" style={{ margin: 0, width: 66 }}>Background</label>
+              <input
+                type="color"
+                value={curBg && curBg.startsWith('#') ? curBg : page.design.backgroundColor}
+                onChange={(e) => setStyle({ backgroundColor: e.target.value }, 'backgroundColor')}
+              />
+              <CssFieldInput
+                value={st.backgroundColor || ''}
+                placeholder={cs.backgroundColor || 'transparent'}
+                title="Background color hex or transparent"
+                validate={(v) => SAFE_COLOR_CSS_RE.test(v)}
+                onCommit={(v) => setStyle({ backgroundColor: v }, 'backgroundColor')}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ padding: '0.2rem 0.4rem' }}
+                title="Set transparent / clear"
+                onClick={() => setStyle({ backgroundColor: undefined }, 'backgroundColor')}
+              >
+                &times;
+              </button>
+            </div>
+          </div>
+        </details>
+
+        {/* SPACING: Padding vs Margin per side (T, R, B, L) */}
+        <details open={!opts.compactRoot} style={{ background: 'var(--surface)', padding: '0.6rem 0.7rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>SPACING</span>
+            <a href="/help/customizing/spacing-padding-margin" target="_blank" rel="noreferrer" className="muted" style={{ fontSize: '0.7rem' }} onClick={(e) => e.stopPropagation()} title="Spacing guide">?</a>
+          </summary>
+          <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <div>
+              <label className="label" style={{ marginBottom: '0.25rem' }}>Padding (inside)</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.3rem' }}>
+                {([
+                  ['paddingTop', 'T', 'Padding T'],
+                  ['paddingRight', 'R', 'Padding R'],
+                  ['paddingBottom', 'B', 'Padding B'],
+                  ['paddingLeft', 'L', 'Padding L'],
+                ] as const).map(([key, letter, tip]) => (
+                  <CssFieldInput
+                    key={key}
+                    value={st[key] || ''}
+                    placeholder={cs[key] || letter}
+                    title={tip}
+                    validate={(v) => SAFE_POS_CSS_RE.test(v)}
+                    onCommit={(v) => setStyle({ [key]: v }, key)}
+                  />
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="label" style={{ marginBottom: '0.25rem' }}>Margin (outside)</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.3rem' }}>
+                {([
+                  ['marginTop', 'T', 'Margin T'],
+                  ['marginRight', 'R', 'Margin R'],
+                  ['marginBottom', 'B', 'Margin B'],
+                  ['marginLeft', 'L', 'Margin L'],
+                ] as const).map(([key, letter, tip]) => (
+                  <CssFieldInput
+                    key={key}
+                    value={st[key] || ''}
+                    placeholder={cs[key] || letter}
+                    title={tip}
+                    validate={(v) => SAFE_SIGNED_CSS_RE.test(v)}
+                    onCommit={(v) => setStyle({ [key]: v }, key)}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        </details>
+
+        {/* SIZE */}
+        <details style={{ background: 'var(--surface)', padding: '0.6rem 0.7rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>SIZE</summary>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.35rem', marginTop: '0.5rem' }}>
+            <div>
+              <label className="label">Width</label>
+              <CssFieldInput
+                value={st.width || ''}
+                placeholder={cs.width || 'auto'}
+                title="Width (e.g. auto, 100%, 320px)"
+                validate={(v) => SAFE_POS_CSS_RE.test(v)}
+                onCommit={(v) => setStyle({ width: v }, 'width')}
+              />
+            </div>
+            <div>
+              <label className="label">Max-w</label>
+              <CssFieldInput
+                value={st.maxWidth || ''}
+                placeholder={cs.maxWidth || 'none'}
+                title="Max-width (e.g. 32rem, 680px)"
+                validate={(v) => SAFE_POS_CSS_RE.test(v)}
+                onCommit={(v) => setStyle({ maxWidth: v }, 'maxWidth')}
+              />
+            </div>
+            <div>
+              <label className="label">Height</label>
+              <CssFieldInput
+                value={st.height || ''}
+                placeholder={cs.height || 'auto'}
+                title="Height (e.g. auto, 240px)"
+                validate={(v) => SAFE_POS_CSS_RE.test(v)}
+                onCommit={(v) => setStyle({ height: v }, 'height')}
+              />
+            </div>
+          </div>
+        </details>
+
+        {/* BORDER & RADIUS */}
+        <details style={{ background: 'var(--surface)', padding: '0.6rem 0.7rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>BORDER</span>
+            <a href="/help/customizing/colors-borders-radius" target="_blank" rel="noreferrer" className="muted" style={{ fontSize: '0.7rem' }} onClick={(e) => e.stopPropagation()} title="Border & radius guide">?</a>
+          </summary>
+          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem' }}>
+              <div>
+                <label className="label">Width</label>
+                <CssFieldInput
+                  value={st.borderWidth !== undefined ? String(st.borderWidth) : ''}
+                  placeholder={cs.borderWidth || '0px'}
+                  title="Border width (e.g. 0, 5px)"
+                  validate={(v) => SAFE_POS_CSS_RE.test(v)}
+                  onCommit={(v) => setStyle({ borderWidth: v, ...(v && !st.borderColor ? { borderColor: curBorderColor } : {}) }, 'borderWidth')}
+                />
+              </div>
+              <div>
+                <label className="label">Radius</label>
+                <CssFieldInput
+                  value={st.borderRadius !== undefined ? String(st.borderRadius) : ''}
+                  placeholder={cs.borderRadius || '0px'}
+                  title="Border radius (e.g. 0, 30)"
+                  validate={(v) => SAFE_POS_CSS_RE.test(v)}
+                  onCommit={(v) => setStyle({ borderRadius: v }, 'borderRadius')}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+              <label className="label" style={{ margin: 0, width: 48 }}>Color</label>
+              <input
+                type="color"
+                value={curBorderColor.startsWith('#') ? curBorderColor : '#3b82f6'}
+                onChange={(e) => setStyle({ borderColor: e.target.value, borderWidth: st.borderWidth ?? '1px' }, 'borderColor')}
+              />
+              <CssFieldInput
+                value={st.borderColor || ''}
+                placeholder={cs.borderColor || 'none'}
+                title="Border color hex"
+                validate={(v) => SAFE_COLOR_CSS_RE.test(v)}
+                onCommit={(v) => setStyle({ borderColor: v }, 'borderColor')}
+              />
+              {(st.borderColor || st.borderWidth !== undefined || st.borderRadius !== undefined) && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '0.2rem 0.4rem' }}
+                  title="Clear border"
+                  onClick={() => setStyle({ borderWidth: undefined, borderRadius: undefined, borderColor: undefined }, 'clearBorder')}
+                >
+                  &times;
+                </button>
+              )}
+            </div>
+          </div>
+        </details>
+
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={!selectedSec.widget.partStyles?.[targetKey]}
+          onClick={() => resetTargetStyles(selectedSec.id, targetKey)}
+        >
+          Reset to defaults
+        </button>
+      </div>
+    );
+  };
+
   const renderPartCustomizePanel = () => {
     if (!selectedSec || !selectedDef || !selectedSubPart) return null;
     const partValue = getPartValue(selectedSec.widget.props, selectedSubPart);
-    const partStyle = selectedSec.widget.partStyles?.[selectedSubPart] ?? {};
+    const curStyle = selectedSec.widget.partStyles?.[selectedSubPart] ?? {};
     const parsed = parsePartPath(selectedSubPart);
     const isImageKey =
       selectedSubPart.endsWith('imageUrl') ||
@@ -1314,19 +1765,92 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
       selectedSubPart.endsWith('backgroundUrl');
     const objItem = partValue && typeof partValue === 'object' && !Array.isArray(partValue) ? (partValue as Record<string, unknown>) : null;
 
+    const applyListWrap = (prefixMode: 'bullet' | 'number') => {
+      if (typeof partValue !== 'string') return;
+      const el = contentInputRef.current;
+      const start = el?.selectionStart ?? 0;
+      const end = el?.selectionEnd ?? partValue.length;
+      const before = partValue.slice(0, start);
+      const selected = partValue.slice(start, end) || partValue;
+      const after = partValue.slice(end);
+      const formatted = selected
+        .split(/\r?\n/)
+        .map((line, i) => (prefixMode === 'bullet' ? `• ${line.replace(/^•\s*/, '')}` : `${i + 1}. ${line.replace(/^\d+\.\s*/, '')}`))
+        .join('\n');
+      const nextVal = el && start < end ? `${before}${formatted}${after}` : formatted;
+      updateSectionPartText(selectedSec.id, selectedSubPart, nextVal);
+    };
+
     return (
       <div style={{ display: 'grid', gap: '0.65rem' }}>
         {typeof partValue === 'string' && !isImageKey && (
           <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
-            <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Content</summary>
+            <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>CONTENT</summary>
             <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${curStyle.fontWeight === '700' || curStyle.fontWeight === '800' ? 'btn-primary' : ''}`}
+                  style={{ padding: '0.15rem 0.42rem', fontSize: '0.7rem', fontWeight: 800 }}
+                  title="Toggle Bold"
+                  onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, { fontWeight: curStyle.fontWeight === '700' || curStyle.fontWeight === '800' ? '400' : '700' }, 'fontWeight')}
+                >B</button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${curStyle.fontStyle === 'italic' ? 'btn-primary' : ''}`}
+                  style={{ padding: '0.15rem 0.45rem', fontSize: '0.7rem', fontStyle: 'italic' }}
+                  title="Toggle Italic"
+                  onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, { fontStyle: curStyle.fontStyle === 'italic' ? 'normal' : 'italic' }, 'fontStyle')}
+                >I</button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${curStyle.textDecoration === 'underline' ? 'btn-primary' : ''}`}
+                  style={{ padding: '0.15rem 0.42rem', fontSize: '0.7rem', textDecoration: 'underline' }}
+                  title="Toggle Underline"
+                  onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, { textDecoration: curStyle.textDecoration === 'underline' ? 'none' : 'underline' }, 'textDecoration')}
+                >U</button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '0.15rem 0.42rem', fontSize: '0.7rem' }}
+                  title="Bulleted list"
+                  onClick={() => applyListWrap('bullet')}
+                >&bull; List</button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '0.15rem 0.42rem', fontSize: '0.7rem' }}
+                  title="Numbered list"
+                  onClick={() => applyListWrap('number')}
+                >1. List</button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ marginLeft: 'auto', padding: '0.15rem 0.45rem', fontSize: '0.68rem', color: 'var(--warn)' }}
+                  disabled={balance < CREDIT_COSTS.aiRewrite}
+                  title={`Rewrite this part with AI (${CREDIT_COSTS.aiRewrite} cr)`}
+                  onClick={async () => {
+                    const res = await api.aiAction(story.id, selectedSec.id, 'rewrite', { partPath: selectedSubPart });
+                    onBalanceChange(res.balance);
+                    setStory(res.story);
+                    commitPage(res.story.page, {
+                      label: `AI rewrite: ${formatPartLabel(selectedSubPart)}`,
+                      kind: 'ai',
+                      sectionId: selectedSec.id,
+                    });
+                  }}
+                >
+                  &#10024; Rewrite ({CREDIT_COSTS.aiRewrite} cr)
+                </button>
+              </div>
               <textarea
+                ref={contentInputRef}
                 className="textarea"
                 rows={partValue.length > 75 ? 4 : 2}
                 value={partValue}
                 onChange={(e) => updateSectionPartText(selectedSec.id, selectedSubPart, e.target.value)}
               />
-              <span className="muted" style={{ fontSize: '0.7rem' }}>Edits update the canvas live. Double-click text on the canvas to edit inline.</span>
+              <span className="muted" style={{ fontSize: '0.7rem' }}>Edits update the canvas live. Double-click text on canvas to edit inline.</span>
             </div>
           </details>
         )}
@@ -1405,142 +1929,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
           </details>
         )}
 
-        <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
-          <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Typography</summary>
-          <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <div>
-              <label className="label">Size ({partStyle.fontSize ?? 'inherit'}{partStyle.fontSize ? 'px' : ''})</label>
-              <input
-                type="range"
-                min={12}
-                max={72}
-                value={partStyle.fontSize ?? 20}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { fontSize: Number(e.target.value) }, 'size')}
-              />
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
-              <select
-                className="select"
-                value={partStyle.fontWeight || '600'}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { fontWeight: e.target.value as PartStyle['fontWeight'] }, 'weight')}
-              >
-                <option value="400">Regular</option>
-                <option value="500">Medium</option>
-                <option value="600">Semibold</option>
-                <option value="700">Bold</option>
-                <option value="800">Extra Bold</option>
-              </select>
-              <select
-                className="select"
-                value={partStyle.textAlign || 'left'}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { textAlign: e.target.value as PartStyle['textAlign'] }, 'align')}
-              >
-                <option value="left">Left</option>
-                <option value="center">Center</option>
-                <option value="right">Right</option>
-              </select>
-            </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem' }}>
-              <input
-                type="checkbox"
-                checked={partStyle.fontStyle === 'italic'}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { fontStyle: e.target.checked ? 'italic' : 'normal' }, 'italic')}
-              />
-              Italic
-            </label>
-          </div>
-        </details>
-
-        <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
-          <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Colors</summary>
-          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
-            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-              <label className="label" style={{ margin: 0, width: 68 }}>Text</label>
-              <input
-                type="color"
-                value={partStyle.color && partStyle.color.startsWith('#') ? partStyle.color : page.design.textColor}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { color: e.target.value }, 'color')}
-              />
-              <input
-                className="input"
-                style={{ padding: '0.25rem 0.45rem' }}
-                placeholder="#ffffff"
-                value={partStyle.color || ''}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { color: e.target.value || undefined }, 'color')}
-              />
-            </div>
-            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-              <label className="label" style={{ margin: 0, width: 68 }}>Background</label>
-              <input
-                type="color"
-                value={partStyle.backgroundColor && partStyle.backgroundColor.startsWith('#') ? partStyle.backgroundColor : page.design.backgroundColor}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { backgroundColor: e.target.value }, 'bg')}
-              />
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, { backgroundColor: 'transparent' }, 'bg')}
-              >
-                None
-              </button>
-            </div>
-          </div>
-        </details>
-
-        <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
-          <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Spacing &amp; Border</summary>
-          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
-            <label className="label" style={{ margin: 0 }}>Padding ({partStyle.padding ?? 0}px)</label>
-            <input
-              type="range"
-              min={0}
-              max={48}
-              value={partStyle.padding ?? 0}
-              onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { padding: Number(e.target.value) }, 'padding')}
-            />
-            <label className="label" style={{ margin: 0 }}>Corner radius ({partStyle.borderRadius ?? 0}px)</label>
-            <input
-              type="range"
-              min={0}
-              max={32}
-              value={partStyle.borderRadius ?? 0}
-              onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { borderRadius: Number(e.target.value) }, 'radius')}
-            />
-            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-              <label className="label" style={{ margin: 0 }}>Border</label>
-              <input
-                type="range"
-                min={0}
-                max={6}
-                value={partStyle.borderWidth ?? 0}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { borderWidth: Number(e.target.value), borderColor: partStyle.borderColor || '#3b82f6' }, 'border')}
-              />
-              <input
-                type="color"
-                value={partStyle.borderColor && partStyle.borderColor.startsWith('#') ? partStyle.borderColor : '#3b82f6'}
-                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { borderColor: e.target.value, borderWidth: Math.max(1, partStyle.borderWidth ?? 1) }, 'borderColor')}
-              />
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, {
-                color: undefined,
-                backgroundColor: undefined,
-                fontSize: undefined,
-                fontWeight: undefined,
-                fontStyle: undefined,
-                textAlign: undefined,
-                padding: undefined,
-                borderRadius: undefined,
-                borderColor: undefined,
-                borderWidth: undefined,
-              }, 'reset')}
-            >
-              Reset part styles
-            </button>
-          </div>
-        </details>
+        {renderUniversalStyleSections(selectedSubPart)}
       </div>
     );
   };
@@ -2339,6 +2728,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           );
                         }}
                       />
+
+                      {renderUniversalStyleSections('__root__', { compactRoot: true })}
                     </>
                   )}
 

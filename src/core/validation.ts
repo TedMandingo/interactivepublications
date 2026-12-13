@@ -8,7 +8,7 @@ import {
   type WidgetType,
 } from './types.ts';
 import { getWidgetDefinition } from './widgets-catalog.ts';
-import { DEFAULT_DESIGN_TOKENS, isValidHexColor } from './theme.ts';
+import { DEFAULT_DESIGN_TOKENS, isValidHexColor, SUPPORTED_FONTS } from './theme.ts';
 
 export type ValidationIssue = {
   field: string;
@@ -143,9 +143,26 @@ function isSafeCssColor(val: string): boolean {
   return val === 'transparent' || isValidHexColor(val) || /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/.test(val);
 }
 
+const SAFE_CSS_LEN_RE = /^(?:auto|none|inherit|normal|0|-?\d{1,4}(?:\.\d+)?(?:px|rem|em|%|vw|vh|ch)?)$/i;
+const SAFE_POS_LEN_RE = /^(?:auto|none|inherit|normal|0|\d{1,4}(?:\.\d+)?(?:px|rem|em|%|vw|vh|ch)?)$/i;
+const VALID_FONT_FAMILIES = new Set<string>(['inherit', ...SUPPORTED_FONTS]);
 const VALID_FONT_WEIGHTS = new Set(['400', '500', '600', '700', '800']);
-const VALID_TEXT_ALIGNS = new Set(['left', 'center', 'right']);
+const VALID_TEXT_ALIGNS = new Set(['left', 'center', 'right', 'justify']);
+const VALID_TEXT_TRANSFORMS = new Set(['none', 'capitalize', 'uppercase', 'lowercase']);
+const VALID_TEXT_DECORATIONS = new Set(['none', 'underline', 'line-through', 'overline']);
 const PART_KEY_RE = /^[a-zA-Z0-9_.\[\]-]{1,80}$/;
+
+const NON_NEG_LEN_KEYS = new Set([
+  'paddingTop',
+  'paddingRight',
+  'paddingBottom',
+  'paddingLeft',
+  'width',
+  'maxWidth',
+  'height',
+  'lineHeight',
+]);
+const SIGNED_LEN_KEYS = new Set(['marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'letterSpacing']);
 
 function validatePartStyles(rawPartStyles: unknown, issues: ValidationIssue[]): void {
   if (!rawPartStyles || typeof rawPartStyles !== 'object' || Array.isArray(rawPartStyles)) {
@@ -172,9 +189,19 @@ function validatePartStyles(rawPartStyles: unknown, issues: ValidationIssue[]): 
         if (typeof v !== 'string' || !isSafeCssColor(v)) {
           issues.push({ field: path, code: 'INVALID_COLOR', message: `${path} must be a valid hex, rgb/rgba color, or "transparent"` });
         }
-      } else if (k === 'fontSize' || k === 'padding' || k === 'borderRadius' || k === 'borderWidth') {
+      } else if (k === 'padding') {
         if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 160) {
           issues.push({ field: path, code: 'INVALID_NUMBER', message: `${path} must be a finite number between 0 and 160` });
+        }
+      } else if (k === 'fontSize' || k === 'borderRadius' || k === 'borderWidth') {
+        const okNum = typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 160;
+        const okStr = typeof v === 'string' && SAFE_POS_LEN_RE.test(v.trim());
+        if (!okNum && !okStr) {
+          issues.push({ field: path, code: 'INVALID_LENGTH', message: `${path} must be a non-negative number or CSS length` });
+        }
+      } else if (k === 'fontFamily') {
+        if (typeof v !== 'string' || !VALID_FONT_FAMILIES.has(v)) {
+          issues.push({ field: path, code: 'INVALID_ENUM', message: `${path} must be "inherit" or a supported font` });
         }
       } else if (k === 'fontWeight') {
         if (typeof v !== 'string' || !VALID_FONT_WEIGHTS.has(v)) {
@@ -186,7 +213,23 @@ function validatePartStyles(rawPartStyles: unknown, issues: ValidationIssue[]): 
         }
       } else if (k === 'textAlign') {
         if (typeof v !== 'string' || !VALID_TEXT_ALIGNS.has(v)) {
-          issues.push({ field: path, code: 'INVALID_ENUM', message: `${path} must be left, center, or right` });
+          issues.push({ field: path, code: 'INVALID_ENUM', message: `${path} must be left, center, right, or justify` });
+        }
+      } else if (k === 'textTransform') {
+        if (typeof v !== 'string' || !VALID_TEXT_TRANSFORMS.has(v)) {
+          issues.push({ field: path, code: 'INVALID_ENUM', message: `${path} must be none, capitalize, uppercase, or lowercase` });
+        }
+      } else if (k === 'textDecoration') {
+        if (typeof v !== 'string' || !VALID_TEXT_DECORATIONS.has(v)) {
+          issues.push({ field: path, code: 'INVALID_ENUM', message: `${path} must be none, underline, line-through, or overline` });
+        }
+      } else if (NON_NEG_LEN_KEYS.has(k)) {
+        if (typeof v !== 'string' || !SAFE_POS_LEN_RE.test(v.trim())) {
+          issues.push({ field: path, code: 'INVALID_LENGTH', message: `${path} must be a valid non-negative CSS length` });
+        }
+      } else if (SIGNED_LEN_KEYS.has(k)) {
+        if (typeof v !== 'string' || !SAFE_CSS_LEN_RE.test(v.trim())) {
+          issues.push({ field: path, code: 'INVALID_LENGTH', message: `${path} must be a valid CSS length` });
         }
       } else {
         issues.push({ field: path, code: 'UNKNOWN_PROPERTY', message: `Unknown style property "${k}"` });

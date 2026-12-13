@@ -151,14 +151,30 @@ export const CURRENT_WIDGET_SCHEMA_VERSION = 1;
 export type PartStyle = {
   color?: string;
   backgroundColor?: string;
-  fontSize?: number;
+  fontFamily?: string;
+  fontSize?: number | string;
   fontWeight?: '400' | '500' | '600' | '700' | '800';
+  lineHeight?: string;
+  letterSpacing?: string;
   fontStyle?: 'normal' | 'italic';
-  textAlign?: 'left' | 'center' | 'right';
+  textAlign?: 'left' | 'center' | 'right' | 'justify';
+  textTransform?: 'none' | 'capitalize' | 'uppercase' | 'lowercase';
+  textDecoration?: 'none' | 'underline' | 'line-through' | 'overline';
   padding?: number;
-  borderRadius?: number;
+  paddingTop?: string;
+  paddingRight?: string;
+  paddingBottom?: string;
+  paddingLeft?: string;
+  marginTop?: string;
+  marginRight?: string;
+  marginBottom?: string;
+  marginLeft?: string;
+  width?: string;
+  maxWidth?: string;
+  height?: string;
+  borderRadius?: number | string;
   borderColor?: string;
-  borderWidth?: number;
+  borderWidth?: number | string;
 };
 
 export type WidgetInstance = {

@@ -291,5 +291,62 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
     assert.ok(htmlWithSubPart.includes('id="sc-parent-widget-tag"'));
     assert.ok(htmlWithSubPart.includes('sc:select-parent-widget'));
     assert.ok(htmlWithSubPart.includes('sc:reorder-part'));
+    assert.ok(htmlWithSubPart.includes('sc:computed-styles'));
+  });
+
+  it('validates and renders universal Customize CSS (typography, per-side spacing, size, border radius, and __root__)', () => {
+    const bpDef = WIDGET_DEFINITIONS.find((w) => w.type === 'book-page')!;
+    const fullCustomize = validateWidgetInstance({
+      type: 'book-page',
+      props: structuredClone(bpDef.defaultProps),
+      partStyles: {
+        __root__: {
+          marginBottom: '50px',
+          maxWidth: '32rem',
+          borderRadius: '30',
+          borderWidth: '5px',
+          borderColor: '#caeb15',
+        },
+        heading: {
+          fontFamily: 'Space Grotesk',
+          fontSize: '5rem',
+          fontWeight: '700',
+          lineHeight: '1.05',
+          letterSpacing: '0.02em',
+          textAlign: 'justify',
+          textTransform: 'uppercase',
+          textDecoration: 'underline',
+          paddingTop: '0.25rem',
+          paddingLeft: '0.75rem',
+          color: '#d80b0b',
+        },
+      },
+    });
+    assert.equal(fullCustomize.ok, true);
+
+    const badCustomize = validateWidgetInstance({
+      type: 'book-page',
+      props: structuredClone(bpDef.defaultProps),
+      partStyles: {
+        heading: {
+          width: 'expression(alert(1))',
+        },
+      },
+    });
+    assert.equal(badCustomize.ok, false);
+
+    if (!fullCustomize.ok) return;
+    const html = renderStory({
+      title: 'Universal Customize',
+      design: DEFAULT_DESIGN_TOKENS,
+      sections: [{ id: 'sec-cust', origin: 'manual', widget: fullCustomize.value }],
+    });
+    assert.ok(html.includes('margin-bottom:50px !important'));
+    assert.ok(html.includes('max-width:32rem !important'));
+    assert.ok(html.includes('border-radius:30px !important'));
+    assert.ok(html.includes('border:5px solid #caeb15 !important'));
+    assert.ok(html.includes('font-size:5rem !important'));
+    assert.ok(html.includes('text-transform:uppercase !important'));
+    assert.ok(html.includes('text-align:justify !important'));
   });
 });

@@ -357,11 +357,14 @@ export function applyPartAiPrompt(
       curStyle.textAlign = 'center';
       didStyle = true;
     }
+    const basePx = typeof curStyle.fontSize === 'number'
+      ? curStyle.fontSize
+      : Number.parseFloat(String(curStyle.fontSize ?? '')) || 24;
     if (/\b(bigger|larger|increase size)\b/.test(promptLower)) {
-      curStyle.fontSize = Math.min(96, (curStyle.fontSize ?? 24) + 6);
+      curStyle.fontSize = Math.min(96, basePx + 6);
       didStyle = true;
     } else if (/\b(smaller|compact|reduce size)\b/.test(promptLower)) {
-      curStyle.fontSize = Math.max(12, (curStyle.fontSize ?? 20) - 4);
+      curStyle.fontSize = Math.max(12, basePx - 4);
       didStyle = true;
     }
     if (/\b(padding|space|spacious|breathing)\b/.test(promptLower)) {
