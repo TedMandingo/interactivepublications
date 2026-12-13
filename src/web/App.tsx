@@ -10,11 +10,17 @@ export function App() {
   const [route, setRoute] = useState<string>(() => window.location.pathname || '/');
   const [isAuthed, setIsAuthed] = useState<boolean>(() => Boolean(getSessionToken()));
   const [balance, setBalance] = useState<number>(0);
+  const [userName, setUserName] = useState<string>('Creator');
+  const [planName, setPlanName] = useState<string>('Free Plan');
+  const [wsName, setWsName] = useState<string>('Workspace');
+  const [showCreateMenu, setShowCreateMenu] = useState<boolean>(false);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
 
   const navigate = (to: string) => {
     const [pathOnly] = to.split('#');
     window.history.pushState(null, '', to);
     setRoute(pathOnly.split('?')[0] || '/');
+    setShowCreateMenu(false);
   };
 
   useEffect(() => {
@@ -33,6 +39,9 @@ export function App() {
       .then((d) => {
         setIsAuthed(true);
         setBalance(d.balance);
+        setUserName(d.user.name);
+        setPlanName(d.plan.name);
+        setWsName(d.workspace.name);
       })
       .catch(() => {
         setSessionToken(null);
@@ -97,7 +106,7 @@ export function App() {
     );
   }
 
-  // Dedicated full-bleed Editor Canvas
+  // Dedicated full-bleed 2-pane Editor
   if (isEditorCanvasRoute) {
     return (
       <EditorPage
@@ -110,97 +119,144 @@ export function App() {
   }
 
   return (
-    <div className="app-layout">
-      {/* Left Sidebar Menu (like original app.scrollytelling.ai) */}
+    <div className="app-layout" style={!sidebarOpen ? { gridTemplateColumns: '64px 1fr' } : undefined}>
+      {/* Original Left Sidebar Layout (matched to app.scrollytelling.ai) */}
       <aside className="app-sidebar">
         <div>
-          <div className="brand" onClick={() => navigate('/')}>
-            <span className="brand-dot" />
-            <span>scrollcraft</span>
+          <div className="brand">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }} onClick={() => navigate('/')}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 2L20 7V17L12 22L4 17V7L12 2Z" fill="#ffffff" />
+                <path d="M12 7L16.5 9.6V14.8L12 17.4L7.5 14.8V9.6L12 7Z" fill="#09090b" />
+              </svg>
+              {sidebarOpen && <span>scrollcraft</span>}
+            </span>
+            <button
+              className="btn btn-sm"
+              style={{ padding: '0.2rem 0.45rem' }}
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              title={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}
+            >
+              {sidebarOpen ? '«' : '»'}
+            </button>
           </div>
 
-          <button
-            className="btn btn-primary"
-            style={{ width: '100%', marginTop: '0.9rem', justifyContent: 'flex-start' }}
-            onClick={() => navigate(isAuthed ? '/app' : '/auth/login')}
-          >
-            <span>+</span>
-            <span>{isAuthed ? 'New Story' : 'Try ScrollCraft'}</span>
-          </button>
-
-          <nav className="side-nav" aria-label="Primary navigation">
-            <button className={`nav-btn ${route === '/' ? 'active' : ''}`} onClick={() => navigate('/')}>
-              <span>Home</span>
-            </button>
-            <button className={`nav-btn ${route === '/app' ? 'active' : ''}`} onClick={() => navigate('/app')}>
-              <span>Your Stories</span>
-            </button>
-            <button className={`nav-btn ${route === '/analytics' ? 'active' : ''}`} onClick={() => navigate('/analytics')}>
-              <span>Analytics</span>
-            </button>
-            <button className={`nav-btn ${route === '/media' ? 'active' : ''}`} onClick={() => navigate('/media')}>
-              <span>Media</span>
-              <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.8 }}>16</span>
-            </button>
-            <button className={`nav-btn ${route === '/templates' ? 'active' : ''}`} onClick={() => navigate('/templates')}>
-              <span>Templates</span>
-              <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.8 }}>151</span>
-            </button>
-            <button className={`nav-btn ${route.startsWith('/widgets') ? 'active' : ''}`} onClick={() => navigate('/widgets/scroll-video')}>
-              <span>Widgets</span>
-              <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.8 }}>35</span>
-            </button>
-            <button className={`nav-btn ${route.startsWith('/tools/') ? 'active' : ''}`} onClick={() => navigate('/tools/data-storytelling-maker/')}>
-              <span>Free Makers</span>
-            </button>
-            <button className={`nav-btn ${route === '/help' ? 'active' : ''}`} onClick={() => navigate('/help')}>
-              <span>Help</span>
-            </button>
-            <button className={`nav-btn ${route === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings?tab=preferences')}>
-              <span>Settings</span>
-            </button>
-          </nav>
-        </div>
-
-        <div style={{ display: 'grid', gap: '0.5rem', borderTop: '1px solid var(--border)', paddingTop: '0.85rem' }}>
-          {isAuthed ? (
+          {sidebarOpen && (
             <>
-              <button className="btn btn-sm" style={{ justifyContent: 'space-between' }} onClick={() => navigate('/settings?tab=billing')}>
-                <span>Credits</span>
-                <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{balance} cr</span>
-              </button>
-              <button
-                className="btn btn-sm"
-                onClick={() => {
-                  setSessionToken(null);
-                  setIsAuthed(false);
-                  navigate('/');
-                }}
-              >
-                Sign out
-              </button>
+              {/* Workspace Switcher Card */}
+              <div className="ws-card">
+                <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{isAuthed ? wsName : 'Guest Workspace'}</div>
+                <div className="muted" style={{ fontSize: '0.73rem' }}>
+                  {isAuthed ? `${planName} · ${balance} credits remaining` : '50 free credits on signup'}
+                </div>
+                {isAuthed && (
+                  <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.25rem' }}>
+                    <button className="btn btn-sm" style={{ fontSize: '0.7rem', padding: '0.2rem 0.45rem' }} onClick={() => navigate('/settings?tab=workspace')}>Workspace</button>
+                    <button className="btn btn-sm" style={{ fontSize: '0.7rem', padding: '0.2rem 0.45rem' }} onClick={() => navigate('/settings?tab=workspace')}>Invite</button>
+                  </div>
+                )}
+              </div>
+
+              {/* Create Split Button + More Ways to Create */}
+              <div style={{ position: 'relative', marginTop: '0.75rem', display: 'flex', gap: '0.25rem' }}>
+                <button
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  onClick={() => navigate(isAuthed ? '/app' : '/auth/login')}
+                >
+                  + Create
+                </button>
+                <button
+                  className="btn"
+                  style={{ padding: '0.45rem 0.6rem' }}
+                  onClick={() => setShowCreateMenu(!showCreateMenu)}
+                  title="More ways to create"
+                >
+                  &#9662;
+                </button>
+
+                {showCreateMenu && (
+                  <div className="card" style={{ position: 'absolute', top: '105%', left: 0, right: 0, zIndex: 60, padding: '0.65rem', display: 'grid', gap: '0.35rem' }}>
+                    <div className="muted" style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0 0.3rem' }}>CREATE WITH AI</div>
+                    <button className="nav-btn" onClick={() => navigate(isAuthed ? '/app' : '/auth/login')}>Page</button>
+                    <button className="nav-btn" onClick={() => navigate('/widgets/scroll-video')}>Widget</button>
+                    <div className="muted" style={{ fontSize: '0.68rem', fontWeight: 700, padding: '0.25rem 0.3rem 0' }}>START WITHOUT AI</div>
+                    <button
+                      className="nav-btn"
+                      onClick={async () => {
+                        if (!isAuthed) return navigate('/auth/login');
+                        const res = await api.createStory({ templateId: 'data-storytelling-flagship' });
+                        navigate(`/editor/${res.story.id}`);
+                      }}
+                    >
+                      Blank page
+                    </button>
+                    <button className="nav-btn" onClick={() => navigate('/templates')}>From a template</button>
+                  </div>
+                )}
+              </div>
+
+              {/* Exact 5 Primary Nav Links + Widgets */}
+              <nav className="side-nav" aria-label="Primary navigation">
+                <button className={`nav-btn ${route === '/' || route === '/app' ? 'active' : ''}`} onClick={() => navigate(isAuthed ? '/app' : '/')}>
+                  <span>Home</span>
+                </button>
+                <button className={`nav-btn ${route === '/analytics' ? 'active' : ''}`} onClick={() => navigate('/analytics')}>
+                  <span>Analytics</span>
+                </button>
+                <button className={`nav-btn ${route === '/media' ? 'active' : ''}`} onClick={() => navigate('/media')}>
+                  <span>Media</span>
+                </button>
+                <button className={`nav-btn ${route === '/templates' ? 'active' : ''}`} onClick={() => navigate('/templates')}>
+                  <span>Templates</span>
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.7 }}>151</span>
+                </button>
+                <button className={`nav-btn ${route.startsWith('/widgets') ? 'active' : ''}`} onClick={() => navigate('/widgets/scroll-video')}>
+                  <span>Widgets</span>
+                  <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.7 }}>35</span>
+                </button>
+                <button className={`nav-btn ${route === '/help' ? 'active' : ''}`} onClick={() => navigate('/help')}>
+                  <span>Help</span>
+                </button>
+              </nav>
             </>
-          ) : (
-            <button className="btn btn-sm" onClick={() => navigate('/auth/login')}>
-              Sign in &rarr;
-            </button>
           )}
         </div>
+
+        {/* Bottom User Menu */}
+        {sidebarOpen && (
+          <div style={{ display: 'grid', gap: '0.4rem', borderTop: '1px solid var(--border)', paddingTop: '0.75rem' }}>
+            {isAuthed ? (
+              <>
+                <div style={{ padding: '0.25rem 0.4rem' }}>
+                  <div style={{ fontWeight: 600, fontSize: '0.84rem' }}>{userName}</div>
+                  <div className="muted" style={{ fontSize: '0.72rem' }}>{planName} · {balance} credits</div>
+                </div>
+                <button className={`nav-btn ${route === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings?tab=preferences')}>
+                  <span>Settings</span>
+                </button>
+                <button
+                  className="nav-btn"
+                  onClick={() => {
+                    setSessionToken(null);
+                    setIsAuthed(false);
+                    navigate('/');
+                  }}
+                >
+                  <span>Sign out</span>
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-primary" onClick={() => navigate('/auth/login')}>
+                Sign in
+              </button>
+            )}
+          </div>
+        )}
       </aside>
 
-      {/* Main Content Area with Ethiack-style Mono Section Crumb Bar */}
+      {/* Main Content Area */}
       <div className="app-main">
-        <div className="mono-crumb-bar">
-          <div className="mono-crumb-list">
-            <span className={`mono-crumb-item ${route === '/' ? 'active' : ''}`} onClick={() => navigate('/')}>index.page</span>
-            <span className={`mono-crumb-item ${route.startsWith('/widgets') ? 'active' : ''}`} onClick={() => navigate('/widgets/scroll-video')}>widgets.section</span>
-            <span className={`mono-crumb-item ${route === '/templates' ? 'active' : ''}`} onClick={() => navigate('/templates')}>templates.section</span>
-            <span className={`mono-crumb-item ${route.startsWith('/tools/') ? 'active' : ''}`} onClick={() => navigate('/tools/data-storytelling-maker/')}>makers.section</span>
-            <span className={`mono-crumb-item ${route === '/app' ? 'active' : ''}`} onClick={() => navigate('/app')}>studio.section</span>
-          </div>
-          <span>console.log · ready</span>
-        </div>
-
         {route.startsWith('/widgets/') ? (
           <PlaygroundPage
             slug={route.slice('/widgets/'.length) || 'scroll-video'}

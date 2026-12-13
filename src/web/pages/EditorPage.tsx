@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api.ts';
-import type { DesignTokens, Page, Section, Story, WidgetDefinition, WidgetType } from '../../core/types.ts';
+import type { Page, Section, Story, Template, WidgetDefinition, WidgetType } from '../../core/types.ts';
 import { checkTokenContrast, SUPPORTED_FONTS } from '../../core/theme.ts';
 import { CREDIT_COSTS } from '../../core/pricing.ts';
 import type { ScenePlan } from '../../core/generation.ts';
@@ -14,7 +14,6 @@ type Props = {
   balance: number;
 };
 
-type ViewportMode = 'desktop' | 'tablet' | 'mobile' | 'wp_720';
 type SampleItem = {
   filename: string;
   title: string;
@@ -34,18 +33,38 @@ const BUILTIN_MEDIA = [
   { label: 'Rocket Frame 01', url: 'https://cdn.scrollcraft.local/app-assets/widgets/rocket-v2/frames/0001.jpg', preview: '/app-assets/widgets/rocket-v2/frames/0001.jpg' },
 ];
 
+const PRIMARY_KINDS = [
+  'Landing page',
+  'Sales proposal',
+  'Case study',
+  'Annual report',
+  'Blog',
+  'Product page',
+  'Brand page',
+];
+
+const MORE_KINDS = [
+  'Data storytelling', 'Newspaper', 'Digital magazine', 'Timeline', 'One pager',
+  'About me', 'Event', 'Non-profit campaign', 'Brand style guide', 'Project timeline',
+  'Sponsored story', 'Action plan', 'Brochure', 'Product launch', 'Press release',
+  'SMART goals', 'Procedure', 'Job description', 'About us', 'Announcement',
+  'Campaign plan', 'Executive summary', 'Improvement plan',
+];
+
 export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
   const [samples, setSamples] = useState<SampleItem[]>([]);
   const [story, setStory] = useState<Story | null>(null);
   const [page, setPage] = useState<Page | null>(null);
   const [undoStack, setUndoStack] = useState<Page[]>([]);
   const [redoStack, setRedoStack] = useState<Page[]>([]);
   const [selectedSecId, setSelectedSecId] = useState<string>('');
-  const [leftTab, setLeftTab] = useState<'sections' | 'styles' | 'chrome' | 'media' | 'submissions'>('sections');
-  const [rightTab, setRightTab] = useState<'inspector' | 'versions'>('inspector');
+
+  // Original 2-pane left sidebar state
+  const [leftPanel, setLeftPanel] = useState<'sections' | 'inspector' | 'styles' | 'header' | 'footer' | 'settings'>('sections');
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
-  const [viewport, setViewport] = useState<ViewportMode>('wp_720');
+  const [mobileView, setMobileView] = useState<boolean>(false);
   const [previewHtml, setPreviewHtml] = useState<string>('');
   const [widgets, setWidgets] = useState<WidgetDefinition[]>([]);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
@@ -53,11 +72,20 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [showAddModal, setShowAddModal] = useState(false);
   const [insertAfterIndex, setInsertAfterIndex] = useState<number | null>(null);
   const [showPublishModal, setShowPublishModal] = useState(false);
+  const [showStoryMenu, setShowStoryMenu] = useState(false);
   const [showGenModal, setShowGenModal] = useState(false);
   const [publishSlug, setPublishSlug] = useState('');
   const [aiPromptText, setAiPromptText] = useState('');
   const [submissions, setSubmissions] = useState<Array<{ id: string; name: string; email: string; message: string; createdAt: string }>>([]);
   const [uploadedMedia, setUploadedMedia] = useState<Array<{ label: string; url: string; preview: string }>>([]);
+
+  // Dashboard "What do you want to build?" composer state
+  const [dashPrompt, setDashPrompt] = useState('');
+  const [showInlineTemplates, setShowInlineTemplates] = useState(false);
+  const [showMoreKinds, setShowMoreKinds] = useState(false);
+  const [selectedKind, setSelectedKind] = useState('');
+  const [bgMusic, setBgMusic] = useState('none');
+  const [aiPowerSpeed, setAiPowerSpeed] = useState('standard_default');
 
   // AI Generation 4-stage modal state
   const [genMode, setGenMode] = useState<'prompt' | 'url' | 'upload'>('prompt');
@@ -73,6 +101,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   useEffect(() => {
     api.getWidgets().then((d) => setWidgets(d.widgets));
     api.listStories().then((d) => setStories(d.stories));
+    api.getTemplates().then((d) => setTemplates(d.templates.slice(0, 4))).catch(() => {});
     api.getSamples().then((d) => setSamples(d.samples)).catch(() => {});
 
     const pendingRaw = localStorage.getItem('scrollcraft_pending_brief');
@@ -118,7 +147,6 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     return () => clearTimeout(t);
   }, [story?.id, page]);
 
-  // Autosave debounced
   useEffect(() => {
     if (!story || !page || saveState !== 'saving') return;
     const t = setTimeout(() => {
@@ -164,12 +192,9 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     setSaveState('saving');
   };
 
-  // Keyboard shortcuts: Esc exits preview; Cmd/Ctrl+Z undo; Cmd/Ctrl+Shift+Z redo
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && editorMode === 'preview') {
-        setEditorMode('edit');
-      }
+      if (e.key === 'Escape' && editorMode === 'preview') setEditorMode('edit');
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -182,81 +207,200 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     return () => window.removeEventListener('keydown', onKey);
   }, [editorMode, undoStack, redoStack, page]);
 
-  // Workspace Dashboard when no storyId is selected (left menu is now in App.tsx .app-sidebar)
+  // ── HOME DASHBOARD (matched 100% to app.scrollytelling.ai/) ─────────────────
   if (!storyId || !story || !page) {
+    const startPlanFromComposer = async (modeOverride?: 'url' | 'upload') => {
+      if (modeOverride) {
+        setGenMode(modeOverride);
+        setShowGenModal(true);
+        return;
+      }
+      if (!dashPrompt.trim()) return;
+      setGenBusy(true);
+      try {
+        const res = await api.planGeneration({
+          brief: {
+            title: selectedKind ? `${selectedKind}: ${dashPrompt.slice(0, 50)}` : dashPrompt.slice(0, 65),
+            description: dashPrompt,
+          },
+        });
+        setGenJobId(res.job.id);
+        if (res.job.scenePlan) setScenePlan(res.job.scenePlan);
+        setShowGenModal(true);
+      } finally {
+        setGenBusy(false);
+      }
+    };
+
     return (
-      <div className="container" style={{ display: 'grid', gap: '1.5rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-          <div>
-            <span className="pill">Workspace · {balance} credits</span>
-            <h1 style={{ margin: '0.35rem 0 0.2rem' }}>Your Stories</h1>
-            <p className="muted" style={{ margin: 0 }}>Manual editing is always free. AI generation spends 48–72 credits.</p>
+      <div className="container" style={{ display: 'grid', gap: '2.25rem', maxWidth: 960 }}>
+        {/* Prompt Composer Section */}
+        <section style={{ textAlign: 'center', paddingTop: '1rem' }}>
+          <h1 style={{ fontSize: 'clamp(1.75rem, 3.5vw, 2.5rem)', margin: '0 0 0.45rem' }}>What do you want to build?</h1>
+          <p className="muted" style={{ margin: '0 auto 1.35rem', maxWidth: 540 }}>
+            Describe it in a sentence or two. Add a link or files if you have material.
+          </p>
+
+          <div className="composer-box" style={{ textAlign: 'left' }}>
+            <textarea
+              className="textarea"
+              rows={3}
+              style={{ border: 0, background: 'transparent', padding: '0.25rem', resize: 'vertical' }}
+              placeholder="Describe what you want to build"
+              value={dashPrompt}
+              onChange={(e) => setDashPrompt(e.target.value)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '0.4rem' }}>
+                <button className="btn btn-sm" onClick={() => startPlanFromComposer('upload')}>Files</button>
+                <button className="btn btn-sm" onClick={() => startPlanFromComposer('url')}>Link</button>
+              </div>
+              <button
+                className="btn btn-sm btn-primary"
+                disabled={!dashPrompt.trim() || genBusy}
+                onClick={() => startPlanFromComposer()}
+              >
+                {genBusy ? 'Planning...' : 'Send'}
+              </button>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-            <button className="btn btn-primary" onClick={() => setShowGenModal(true)}>+ Create with AI</button>
+
+          {/* Options bar below composer */}
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
+            <button className={`btn btn-sm ${showInlineTemplates ? 'btn-primary' : ''}`} onClick={() => setShowInlineTemplates(!showInlineTemplates)}>
+              Templates
+            </button>
+            <select className="select" style={{ width: 'auto', padding: '0.32rem 0.7rem', fontSize: '0.8rem' }} value={bgMusic} onChange={(e) => setBgMusic(e.target.value)}>
+              <option value="none">No background music</option>
+              <option value="auto">Pick for me</option>
+              <option value="library">Choose from library...</option>
+            </select>
+            <select className="select" style={{ width: 'auto', padding: '0.32rem 0.7rem', fontSize: '0.8rem' }} value={aiPowerSpeed} onChange={(e) => setAiPowerSpeed(e.target.value)}>
+              <option value="standard_default">Standard · Default</option>
+              <option value="lite_express">Lite · Express</option>
+              <option value="max_research">Max (+25 credits) · Research</option>
+            </select>
+          </div>
+
+          {/* Inline Start from a template */}
+          {showInlineTemplates && (
+            <div className="card" style={{ marginTop: '1rem', textAlign: 'left', display: 'grid', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>Start from a template</strong>
+                <button className="btn btn-sm" onClick={() => navigate('/templates')}>Browse all templates</button>
+              </div>
+              <div className="grid-2">
+                {templates.map((tpl) => (
+                  <div key={tpl.id} className="recon-row">
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{tpl.title}</div>
+                      <div className="muted" style={{ fontSize: '0.75rem' }}>{tpl.category}</div>
+                    </div>
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={async () => {
+                        const res = await api.createStory({ templateId: tpl.id });
+                        navigate(`/editor/${res.story.id}`);
+                      }}
+                    >
+                      Use
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Kinds of page */}
+          <div style={{ marginTop: '1.25rem' }}>
+            <div className="muted" style={{ fontSize: '0.76rem', marginBottom: '0.5rem' }}>Kinds of page</div>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {(showMoreKinds ? [...PRIMARY_KINDS, ...MORE_KINDS] : PRIMARY_KINDS).map((kind) => (
+                <button
+                  key={kind}
+                  className={`kind-chip ${selectedKind === kind ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedKind(kind);
+                    if (!dashPrompt) setDashPrompt(`Create a ${kind.toLowerCase()} story about `);
+                  }}
+                >
+                  {kind}
+                </button>
+              ))}
+              <button className="kind-chip" onClick={() => setShowMoreKinds(!showMoreKinds)}>
+                {showMoreKinds ? 'Less' : 'More'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ marginTop: '1.15rem' }}>
             <button
-              className="btn"
+              className="btn btn-sm"
               onClick={async () => {
                 const res = await api.createStory({ templateId: 'data-storytelling-flagship' });
                 navigate(`/editor/${res.story.id}`);
               }}
             >
-              + Blank Story
+              Create without AI
             </button>
-            <button className="btn" onClick={() => navigate('/templates')}>From Template</button>
           </div>
-        </div>
+        </section>
 
-        <div className="grid-3">
-          {stories.map((st) => (
-            <div key={st.id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.8rem' }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
-                  <span className="pill">{st.status}</span>
-                  <span className="muted" style={{ fontSize: '0.75rem' }}>{st.origin}</span>
-                </div>
-                <h3 style={{ margin: '0.6rem 0 0.2rem' }}>{st.page.title}</h3>
-                <div className="muted" style={{ fontSize: '0.8rem' }}>{st.page.sections.length} sections</div>
-              </div>
-              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                <button className="btn btn-sm btn-primary" onClick={() => navigate(`/editor/${st.id}`)}>Open Editor</button>
-                <button
-                  className="btn btn-sm"
-                  onClick={async () => {
-                    const res = await api.duplicateStory(st.id);
-                    setStories((prev) => [res.story, ...prev]);
-                  }}
-                >
-                  Duplicate
-                </button>
-                {st.status === 'published' && st.slug && (
-                  <a className="btn btn-sm" href={`/s/${st.slug}`} target="_blank" rel="noreferrer">View Live</a>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Download Dummy Content Hub */}
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.9rem' }}>
-            <div>
-              <span className="pill">Sample Data &amp; Story Kits</span>
-              <h2 style={{ margin: '0.35rem 0 0.1rem' }}>Download Dummy Content</h2>
-              <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
-                Download sample CSV datasets, Markdown briefs, or a ready-made JSON story config—or load them straight into the editor.
-              </p>
-            </div>
+        {/* Your stories */}
+        <section style={{ display: 'grid', gap: '0.9rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={{ margin: 0, fontSize: '1.15rem' }}>Your stories</h2>
+            <span className="muted" style={{ fontSize: '0.8rem' }}>{stories.length} total</span>
           </div>
           <div className="grid-3">
-            {samples.map((smp) => (
-              <div key={smp.filename} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 12, padding: '0.9rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.65rem' }}>
+            {stories.map((st) => (
+              <div key={st.id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.8rem' }}>
                 <div>
-                  <span className="pill">{smp.kind.toUpperCase()} · {smp.byteSize} B</span>
-                  <div style={{ fontWeight: 700, marginTop: '0.45rem', fontSize: '0.92rem' }}>{smp.title}</div>
-                  <p className="muted" style={{ fontSize: '0.78rem', margin: '0.25rem 0 0' }}>{smp.description}</p>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                    <span className="pill">{st.status}</span>
+                    <span className="muted" style={{ fontSize: '0.75rem' }}>{st.origin}</span>
+                  </div>
+                  <h3 style={{ margin: '0.6rem 0 0.2rem', fontSize: '1rem' }}>{st.page.title}</h3>
+                  <div className="muted" style={{ fontSize: '0.8rem' }}>{st.page.sections.length} sections</div>
                 </div>
                 <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <button className="btn btn-sm btn-primary" onClick={() => navigate(`/editor/${st.id}`)}>Open</button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={async () => {
+                      const res = await api.duplicateStory(st.id);
+                      setStories((prev) => [res.story, ...prev]);
+                    }}
+                  >
+                    Duplicate
+                  </button>
+                  {st.status === 'published' && st.slug && (
+                    <a className="btn btn-sm" href={`/s/${st.slug}`} target="_blank" rel="noreferrer">Live</a>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Download Dummy Content */}
+        <section className="card" style={{ display: 'grid', gap: '0.85rem' }}>
+          <div>
+            <span className="pill">Sample Data &amp; Architecture Portfolio</span>
+            <h3 style={{ margin: '0.4rem 0 0.15rem' }}>Download Dummy Content</h3>
+            <p className="muted" style={{ margin: 0, fontSize: '0.83rem' }}>
+              Download sample CSV, Markdown, or JSON story configs (including 12 Unsplash architecture &amp; interior photos) or load them directly.
+            </p>
+          </div>
+          <div className="grid-2">
+            {samples.map((smp) => (
+              <div key={smp.filename} className="recon-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.55rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ fontSize: '0.88rem' }}>{smp.title}</strong>
+                  <span className="pill">{smp.kind.toUpperCase()}</span>
+                </div>
+                <div className="muted" style={{ fontSize: '0.78rem' }}>{smp.description}</div>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
                   <a className="btn btn-sm" href={smp.downloadUrl} download={smp.filename}>Download</a>
                   {smp.kind === 'json' ? (
                     <button
@@ -286,7 +430,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
               </div>
             ))}
           </div>
-        </div>
+        </section>
 
         {showGenModal && renderGenerationModal()}
       </div>
@@ -295,7 +439,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
   function renderGenerationModal() {
     return (
-      <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 8, 8, 0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
         <div className="card" style={{ width: '100%', maxWidth: 760, maxHeight: '90vh', overflowY: 'auto', display: 'grid', gap: '1rem', background: 'var(--surface-solid)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={{ margin: 0 }}>AI Story Generator (4 Stages)</h2>
@@ -391,7 +535,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
               </div>
               <div style={{ display: 'grid', gap: '0.6rem' }}>
                 {scenePlan.scenes.map((sc, idx) => (
-                  <div key={sc.id} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 12, padding: '0.75rem', display: 'grid', gap: '0.4rem' }}>
+                  <div key={sc.id} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 10, padding: '0.75rem', display: 'grid', gap: '0.4rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
                       <strong>{idx + 1}. {sc.title}</strong>
                       <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'center' }}>
@@ -463,12 +607,10 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     );
   }
 
+  // ── 2-PANE EDITOR (matched 100% to app.scrollytelling.ai/edit/...) ──────────
   const selectedSec = page.sections.find((s) => s.id === selectedSecId) ?? page.sections[0];
   const selectedDef = selectedSec ? widgets.find((w) => w.type === selectedSec.widget.type) : undefined;
   const contrast = checkTokenContrast(page.design);
-  const frameWidth = viewport === 'mobile' ? 360 : viewport === 'tablet' ? 768 : '100%';
-  const frameHeight = viewport === 'wp_720' ? 720 : '100%';
-  const hasFormSection = page.sections.some((s) => s.widget.type === 'form');
   const allMedia = [...BUILTIN_MEDIA, ...uploadedMedia];
 
   const downloadFile = (filename: string, content: string, mime: string) => {
@@ -481,157 +623,268 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
   return (
     <div>
-      {/* Editor Top Toolbar */}
+      {/* Original Editor Top Bar */}
       <div className="editor-toolbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-          <button className="btn btn-sm" onClick={() => navigate('/app')}>&#8592; Dashboard</button>
-          <input
-            className="input"
-            style={{ width: 210, fontWeight: 700, padding: '0.36rem 0.65rem' }}
-            value={page.title}
-            onChange={(e) => commitPage({ ...page, title: e.target.value })}
-          />
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <button className="btn btn-sm" onClick={() => setShowStoryMenu(!showStoryMenu)}>
+            <span>&#9670;</span>
+            <span>{page.title}</span>
+            <span>&#9662;</span>
+          </button>
           <span className="pill">{saveState === 'saving' ? 'Saving...' : saveState === 'error' ? 'Error' : 'Saved'}</span>
-          <div style={{ display: 'inline-flex', background: 'var(--surface-2)', padding: 2, borderRadius: 999, border: '1px solid var(--border)' }}>
-            <button className={`btn btn-sm ${editorMode === 'edit' ? 'btn-primary' : ''}`} style={{ border: 0 }} onClick={() => setEditorMode('edit')}>Edit</button>
-            <button className={`btn btn-sm ${editorMode === 'preview' ? 'btn-primary' : ''}`} style={{ border: 0 }} onClick={() => setEditorMode('preview')}>Preview</button>
-          </div>
-          {editorMode === 'preview' && (
-            <span className="muted" style={{ fontSize: '0.76rem' }}>Press Esc to exit preview</span>
+
+          {showStoryMenu && (
+            <div className="card" style={{ position: 'absolute', top: '110%', left: 0, width: 230, zIndex: 70, padding: '0.5rem', display: 'grid', gap: '0.2rem' }}>
+              <button className="nav-btn" onClick={() => navigate('/app')}>Go to dashboard</button>
+              <button className="nav-btn" onClick={() => { setLeftPanel('settings'); setShowStoryMenu(false); }}>Story settings</button>
+              <button
+                className="nav-btn"
+                onClick={async () => {
+                  const res = await api.duplicateStory(story.id);
+                  setShowStoryMenu(false);
+                  navigate(`/editor/${res.story.id}`);
+                }}
+              >
+                Duplicate
+              </button>
+              <button className="nav-btn" onClick={() => { downloadFile(`${story.slug || story.id}.html`, previewHtml, 'text/html;charset=utf-8'); setShowStoryMenu(false); }}>
+                Download .html
+              </button>
+              <button className="nav-btn" onClick={() => { downloadFile(`${story.slug || story.id}.json`, JSON.stringify(page, null, 2), 'application/json'); setShowStoryMenu(false); }}>
+                Download .json
+              </button>
+            </div>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-          <button className="btn btn-sm" onClick={undo} disabled={!undoStack.length} title="Cmd/Ctrl+Z">Undo</button>
-          <button className="btn btn-sm" onClick={redo} disabled={!redoStack.length} title="Cmd/Ctrl+Shift+Z">Redo</button>
-          <button className={`btn btn-sm ${viewport === 'desktop' ? 'btn-primary' : ''}`} onClick={() => setViewport('desktop')}>Desktop</button>
-          <button className={`btn btn-sm ${viewport === 'tablet' ? 'btn-primary' : ''}`} onClick={() => setViewport('tablet')}>Tablet</button>
-          <button className={`btn btn-sm ${viewport === 'mobile' ? 'btn-primary' : ''}`} onClick={() => setViewport('mobile')}>Mobile</button>
-          <button className={`btn btn-sm ${viewport === 'wp_720' ? 'btn-primary' : ''}`} onClick={() => setViewport('wp_720')}>720px WP</button>
-          <a className="btn btn-sm" href={`/preview/${story.id}`} target="_blank" rel="noreferrer">New Tab</a>
-          <span className="pill" title="Available credits">&#9889; {balance} cr</span>
+        {/* Center: Edit / Preview, Open in new tab, Mobile view */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+          <div style={{ display: 'inline-flex', background: 'var(--surface-2)', padding: 2, borderRadius: 8, border: '1px solid var(--border)' }}>
+            <button className={`btn btn-sm ${editorMode === 'edit' ? 'btn-primary' : ''}`} style={{ border: 0 }} onClick={() => setEditorMode('edit')}>Edit</button>
+            <button className={`btn btn-sm ${editorMode === 'preview' ? 'btn-primary' : ''}`} style={{ border: 0 }} onClick={() => setEditorMode('preview')}>Preview</button>
+          </div>
+          <a className="btn btn-sm" href={`/preview/${story.id}`} target="_blank" rel="noreferrer" title="Open in new tab">&#8599;</a>
+          <button className={`btn btn-sm ${mobileView ? 'btn-primary' : ''}`} onClick={() => setMobileView(!mobileView)} title="Mobile view">
+            {mobileView ? 'Mobile' : 'Desktop'}
+          </button>
+          {editorMode === 'preview' && <span className="muted" style={{ fontSize: '0.74rem' }}>Press Esc to exit preview</span>}
+        </div>
+
+        {/* Right: Undo, Credits, + Add element, Publish story */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <button className="btn btn-sm" onClick={undo} disabled={!undoStack.length} title="Undo (Cmd+Z)">Undo</button>
+          <button className="btn btn-sm" onClick={redo} disabled={!redoStack.length} title="Redo (Cmd+Shift+Z)">Redo</button>
+          <button className="btn btn-sm" style={{ color: 'var(--warn)' }} onClick={() => navigate('/settings?tab=billing')}>
+            &#9889; {balance}
+          </button>
           <button className="btn btn-sm" onClick={() => { setInsertAfterIndex(null); setShowAddModal(true); }}>+ Add element</button>
           <button className="btn btn-sm btn-primary" onClick={() => setShowPublishModal(true)}>Publish story</button>
         </div>
       </div>
 
-      {/* Main Editor Shell */}
-      <div
-        className="editor-shell"
-        style={editorMode === 'preview' ? { gridTemplateColumns: '1fr' } : undefined}
-      >
-        {/* Left Sidebar: Sections / Styles / Header+Footer / Media / Submissions */}
+      {/* 2-Pane Editor Body: Multi-purpose Left Sidebar + Full Canvas */}
+      <div className="editor-shell-2pane" style={editorMode === 'preview' ? { gridTemplateColumns: '1fr' } : undefined}>
         {editorMode === 'edit' && (
-          <aside className="editor-pane" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.75rem' }}>
-            <div style={{ overflowY: 'auto', flex: 1 }}>
-              {leftTab === 'sections' && (
-                <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
-                    <strong style={{ fontSize: '0.88rem' }}>Sections ({page.sections.length})</strong>
-                    <button className="btn btn-sm btn-primary" onClick={() => { setInsertAfterIndex(null); setShowAddModal(true); }}>+ Add</button>
+          <aside className="editor-left-pane">
+            <div className="editor-left-scroll">
+              {errorMsg && <div className="err-box" style={{ marginBottom: '0.75rem' }}>{errorMsg}</div>}
+
+              {/* PANEL 1: SECTIONS LIST */}
+              {leftPanel === 'sections' && (
+                <div style={{ display: 'grid', gap: '0.65rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ fontSize: '0.86rem' }}>Sections ({page.sections.length})</strong>
+                    <button className="btn btn-sm" onClick={() => { setInsertAfterIndex(null); setShowAddModal(true); }}>+ Add</button>
                   </div>
-                  <div style={{ display: 'grid', gap: '0.5rem' }}>
-                    {page.sections.map((sec, idx) => {
-                      const def = widgets.find((w) => w.type === sec.widget.type);
-                      const active = sec.id === selectedSec?.id;
-                      return (
-                        <div
-                          key={sec.id}
-                          onClick={() => setSelectedSecId(sec.id)}
-                          style={{
-                            padding: '0.65rem',
-                            borderRadius: 12,
-                            border: `1.5px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
-                            background: active ? 'var(--accent-soft)' : 'var(--surface-solid)',
-                            cursor: 'pointer',
-                            opacity: sec.hidden ? 0.5 : 1,
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.25rem' }}>
-                            <strong style={{ fontSize: '0.82rem' }}>{idx + 1}. {def?.name || sec.widget.type}</strong>
-                            {def?.editorOnly && <span className="pill" style={{ fontSize: '0.65rem' }}>Editor-only</span>}
-                          </div>
-                          <div className="muted" style={{ fontSize: '0.74rem', marginTop: '0.15rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {String(sec.widget.props.heading || sec.widget.props.sentence || sec.widget.props.productTitle || sec.id)}
-                          </div>
-                          <div style={{ display: 'flex', gap: '0.25rem', marginTop: '0.45rem', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
-                            <button
-                              className="btn btn-sm"
-                              disabled={idx === 0}
-                              onClick={() => {
-                                const copy = [...page.sections];
-                                [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                                commitPage({ ...page, sections: copy });
-                              }}
-                              title="Move up"
-                            >&#8593;</button>
-                            <button
-                              className="btn btn-sm"
-                              disabled={idx === page.sections.length - 1}
-                              onClick={() => {
-                                const copy = [...page.sections];
-                                [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
-                                commitPage({ ...page, sections: copy });
-                              }}
-                              title="Move down"
-                            >&#8595;</button>
-                            <button
-                              className="btn btn-sm"
-                              onClick={() => {
-                                const dupSec: Section = {
-                                  ...structuredClone(sec),
-                                  id: `sec-${Date.now().toString(36)}`,
-                                };
-                                const copy = [...page.sections];
-                                copy.splice(idx + 1, 0, dupSec);
-                                commitPage({ ...page, sections: copy });
-                                setSelectedSecId(dupSec.id);
-                              }}
-                              title="Duplicate section"
-                            >Dup</button>
-                            <button
-                              className="btn btn-sm"
-                              onClick={() => {
-                                setInsertAfterIndex(idx);
-                                setShowAddModal(true);
-                              }}
-                              title="Insert section below"
-                            >+</button>
-                            <button
-                              className="btn btn-sm"
-                              onClick={() => {
-                                const copy = page.sections.map((s) => (s.id === sec.id ? { ...s, hidden: !s.hidden } : s));
-                                commitPage({ ...page, sections: copy });
-                              }}
-                            >{sec.hidden ? 'Show' : 'Hide'}</button>
-                            <button
-                              className="btn btn-sm btn-danger"
-                              disabled={page.sections.length <= 1}
-                              onClick={() => commitPage({ ...page, sections: page.sections.filter((s) => s.id !== sec.id) })}
-                            >x</button>
-                          </div>
+                  {page.sections.map((sec, idx) => {
+                    const def = widgets.find((w) => w.type === sec.widget.type);
+                    const active = sec.id === selectedSec?.id;
+                    return (
+                      <div
+                        key={sec.id}
+                        onClick={() => { setSelectedSecId(sec.id); setLeftPanel('inspector'); }}
+                        style={{
+                          padding: '0.7rem',
+                          borderRadius: 10,
+                          border: `1px solid ${active ? 'var(--border-strong)' : 'var(--border)'}`,
+                          background: active ? 'var(--surface-2)' : 'var(--surface)',
+                          cursor: 'pointer',
+                          opacity: sec.hidden ? 0.5 : 1,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.3rem' }}>
+                          <strong style={{ fontSize: '0.82rem' }}>{idx + 1}. {def?.name || sec.widget.type}</strong>
+                          <span className="pill" style={{ fontSize: '0.65rem' }}>{def?.editorOnly ? 'Editor-only' : def?.group}</span>
                         </div>
-                      );
-                    })}
-                  </div>
-                </>
+                        <div className="muted" style={{ fontSize: '0.74rem', marginTop: '0.2rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {String(sec.widget.props.heading || sec.widget.props.sentence || sec.widget.props.productTitle || sec.id)}
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.25rem', marginTop: '0.5rem', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
+                          <button className="btn btn-sm" onClick={() => { setSelectedSecId(sec.id); setLeftPanel('inspector'); }}>Edit</button>
+                          <button
+                            className="btn btn-sm"
+                            disabled={idx === 0}
+                            onClick={() => {
+                              const copy = [...page.sections];
+                              [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                              commitPage({ ...page, sections: copy });
+                            }}
+                          >&#8593;</button>
+                          <button
+                            className="btn btn-sm"
+                            disabled={idx === page.sections.length - 1}
+                            onClick={() => {
+                              const copy = [...page.sections];
+                              [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
+                              commitPage({ ...page, sections: copy });
+                            }}
+                          >&#8595;</button>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => {
+                              const dupSec: Section = { ...structuredClone(sec), id: `sec-${Date.now().toString(36)}` };
+                              const copy = [...page.sections];
+                              copy.splice(idx + 1, 0, dupSec);
+                              commitPage({ ...page, sections: copy });
+                            }}
+                          >Dup</button>
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => { setInsertAfterIndex(idx); setShowAddModal(true); }}
+                          >+</button>
+                          <button
+                            className="btn btn-sm btn-danger"
+                            disabled={page.sections.length <= 1}
+                            onClick={() => commitPage({ ...page, sections: page.sections.filter((s) => s.id !== sec.id) })}
+                          >x</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
 
-              {leftTab === 'styles' && (
+              {/* PANEL 2: CONTEXTUAL SECTION INSPECTOR (inside left sidebar!) */}
+              {leftPanel === 'inspector' && selectedSec && selectedDef && (
+                <div style={{ display: 'grid', gap: '0.9rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
+                    <span className="pill">{selectedDef.name}</span>
+                  </div>
+
+                  {/* Section-level Theme Override */}
+                  <details style={{ background: 'var(--surface)', padding: '0.6rem 0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>Section Colors Override</summary>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                      <label className="label" style={{ margin: 0 }}>Accent</label>
+                      <input
+                        type="color"
+                        value={selectedSec.widget.theme?.accentColor || page.design.accentColor}
+                        onChange={(e) => {
+                          const nextSecs = page.sections.map((s) =>
+                            s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, accentColor: e.target.value } } } : s,
+                          );
+                          commitPage({ ...page, sections: nextSecs });
+                        }}
+                      />
+                      <label className="label" style={{ margin: 0 }}>Bg</label>
+                      <input
+                        type="color"
+                        value={selectedSec.widget.theme?.backgroundColor || page.design.backgroundColor}
+                        onChange={(e) => {
+                          const nextSecs = page.sections.map((s) =>
+                            s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, backgroundColor: e.target.value } } } : s,
+                          );
+                          commitPage({ ...page, sections: nextSecs });
+                        }}
+                      />
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => {
+                          const nextSecs = page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: undefined } } : s));
+                          commitPage({ ...page, sections: nextSecs });
+                        }}
+                      >Reset</button>
+                    </div>
+                  </details>
+
+                  <SchemaForm
+                    schema={selectedDef.schema}
+                    propsValue={selectedSec.widget.props}
+                    onChange={(nextProps) => {
+                      const nextSecs = page.sections.map((s) =>
+                        s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s,
+                      );
+                      commitPage({ ...page, sections: nextSecs });
+                    }}
+                  />
+
+                  {/* Bottom AI Prompt inside Inspector */}
+                  <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+                      Tell AI how to change this {selectedDef.name} (4 cr)
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.35rem' }}>
+                      <input
+                        className="input"
+                        placeholder="Make headline punchier..."
+                        value={aiPromptText}
+                        onChange={(e) => setAiPromptText(e.target.value)}
+                      />
+                      <button
+                        className="btn btn-sm btn-primary"
+                        disabled={balance < CREDIT_COSTS.aiRewrite || !aiPromptText.trim()}
+                        onClick={async () => {
+                          const res = await api.aiAction(story.id, selectedSec.id, 'custom_prompt', { prompt: aiPromptText });
+                          onBalanceChange(res.balance);
+                          setStory(res.story);
+                          commitPage(res.story.page);
+                          setAiPromptText('');
+                        }}
+                      >
+                        Send
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                      {(['rewrite', 'shorten', 'tone'] as const).map((act) => (
+                        <button
+                          key={act}
+                          className="btn btn-sm"
+                          disabled={balance < CREDIT_COSTS.aiRewrite}
+                          onClick={async () => {
+                            const res = await api.aiAction(story.id, selectedSec.id, act);
+                            onBalanceChange(res.balance);
+                            setStory(res.story);
+                            commitPage(res.story.page);
+                          }}
+                        >
+                          {act}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PANEL 3: STYLES */}
+              {leftPanel === 'styles' && (
                 <div style={{ display: 'grid', gap: '0.85rem' }}>
-                  <strong style={{ fontSize: '0.9rem' }}>Story Styles (Design Tokens)</strong>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong>Story styles</strong>
+                    <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
+                  </div>
                   {contrast.warnings.map((w) => <div key={w} className="warn-box">{w}</div>)}
                   <div>
-                    <label className="label">Accent Color</label>
-                    <input type="color" value={page.design.accentColor} onChange={(e) => commitPage({ ...page, design: { ...page.design, accentColor: e.target.value } })} />
-                  </div>
-                  <div>
-                    <label className="label">Background Color</label>
+                    <label className="label">Background</label>
                     <input type="color" value={page.design.backgroundColor} onChange={(e) => commitPage({ ...page, design: { ...page.design, backgroundColor: e.target.value } })} />
                   </div>
                   <div>
-                    <label className="label">Text Color</label>
+                    <label className="label">Text</label>
                     <input type="color" value={page.design.textColor} onChange={(e) => commitPage({ ...page, design: { ...page.design, textColor: e.target.value } })} />
+                  </div>
+                  <div>
+                    <label className="label">Accent</label>
+                    <input type="color" value={page.design.accentColor} onChange={(e) => commitPage({ ...page, design: { ...page.design, accentColor: e.target.value } })} />
                   </div>
                   <div>
                     <label className="label">Heading Font</label>
@@ -645,295 +898,173 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                       {SUPPORTED_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
                     </select>
                   </div>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => commitPage({
-                      ...page,
-                      design: { accentColor: '#0ea5e9', backgroundColor: '#0f172a', textColor: '#f8fafc', headingFont: 'Space Grotesk', bodyFont: 'Inter' },
-                    })}
-                  >
-                    Match Brand Preset (Slate)
-                  </button>
                 </div>
               )}
 
-              {leftTab === 'chrome' && (
+              {/* PANEL 4: HEADER */}
+              {leftPanel === 'header' && (
                 <div style={{ display: 'grid', gap: '0.85rem' }}>
-                  <strong style={{ fontSize: '0.9rem' }}>Header, Footer &amp; SEO</strong>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong>Header</strong>
+                    <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
+                  </div>
                   <div>
-                    <label className="label">Header Logo URL</label>
+                    <label className="label">Story Title</label>
+                    <input className="input" value={page.title} onChange={(e) => commitPage({ ...page, title: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="label">Logo URL</label>
                     <input className="input" value={page.headerLogoUrl || ''} onChange={(e) => commitPage({ ...page, headerLogoUrl: e.target.value || undefined })} placeholder="https://..." />
+                  </div>
+                  <div>
+                    <label className="label">CTA Label</label>
+                    <input className="input" value={page.ctaLabel || ''} onChange={(e) => commitPage({ ...page, ctaLabel: e.target.value || undefined })} placeholder="Get started" />
+                  </div>
+                  <div>
+                    <label className="label">CTA URL</label>
+                    <input className="input" value={page.ctaUrl || ''} onChange={(e) => commitPage({ ...page, ctaUrl: e.target.value || undefined })} placeholder="https://..." />
+                  </div>
+                </div>
+              )}
+
+              {/* PANEL 5: FOOTER */}
+              {leftPanel === 'footer' && (
+                <div style={{ display: 'grid', gap: '0.85rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong>Footer</strong>
+                    <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
                   </div>
                   <div>
                     <label className="label">Footer Text</label>
                     <input className="input" value={page.footerText || ''} onChange={(e) => commitPage({ ...page, footerText: e.target.value || undefined })} placeholder="© 2026 Editorial Team" />
                   </div>
+                </div>
+              )}
+
+              {/* PANEL 6: STORY SETTINGS (SEO, Media Library, Leads, History) */}
+              {leftPanel === 'settings' && (
+                <div style={{ display: 'grid', gap: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong>Story settings</strong>
+                    <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
+                  </div>
+
                   <div>
-                    <label className="label">SEO Meta Description</label>
+                    <label className="label">Meta description (SEO)</label>
                     <textarea className="textarea" rows={3} value={page.description || ''} onChange={(e) => commitPage({ ...page, description: e.target.value || undefined })} />
                   </div>
-                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.75rem', display: 'grid', gap: '0.45rem' }}>
-                    <strong style={{ fontSize: '0.82rem' }}>Download Story Files</strong>
-                    <button className="btn btn-sm" onClick={() => downloadFile(`${story.slug || story.id}.html`, previewHtml, 'text/html;charset=utf-8')}>
-                      Download .html
-                    </button>
-                    <button className="btn btn-sm" onClick={() => downloadFile(`${story.slug || story.id}.json`, JSON.stringify(page, null, 2), 'application/json')}>
-                      Download .json config
-                    </button>
-                  </div>
-                </div>
-              )}
 
-              {leftTab === 'media' && (
-                <div style={{ display: 'grid', gap: '0.75rem' }}>
-                  <strong style={{ fontSize: '0.9rem' }}>Media Library</strong>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        const uri = String(reader.result || '');
-                        setUploadedMedia((prev) => [{ label: file.name, url: uri, preview: uri }, ...prev]);
-                      };
-                      reader.readAsDataURL(file);
-                    }}
-                  />
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                    {allMedia.map((m, idx) => (
-                      <div key={idx} style={{ background: 'var(--surface-solid)', border: '1px solid var(--border)', borderRadius: 10, padding: '0.4rem', display: 'grid', gap: '0.35rem' }}>
-                        <img src={m.preview} alt={m.label} style={{ width: '100%', height: 68, objectFit: 'cover', borderRadius: 6 }} />
-                        <div style={{ fontSize: '0.72rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.label}</div>
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => {
-                            if (!selectedSec) return;
-                            const p = { ...selectedSec.widget.props };
-                            if ('posterUrl' in p) p.posterUrl = m.url;
-                            else if ('imageUrl' in p) p.imageUrl = m.url;
-                            else if ('backgroundUrl' in p) p.backgroundUrl = m.url;
-                            else navigator.clipboard?.writeText(m.url);
-                            const nextSecs = page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: p } } : s));
-                            commitPage({ ...page, sections: nextSecs });
-                          }}
-                        >
-                          Apply
-                        </button>
+                  <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Media Library ({allMedia.length})</summary>
+                    <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            const uri = String(reader.result || '');
+                            setUploadedMedia((prev) => [{ label: file.name, url: uri, preview: uri }, ...prev]);
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+                        {allMedia.slice(0, 8).map((m, idx) => (
+                          <div key={idx} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, padding: '0.35rem', display: 'grid', gap: '0.25rem' }}>
+                            <img src={m.preview} alt={m.label} style={{ width: '100%', height: 54, objectFit: 'cover', borderRadius: 5 }} />
+                            <button
+                              className="btn btn-sm"
+                              style={{ fontSize: '0.7rem', padding: '0.2rem 0.4rem' }}
+                              onClick={() => {
+                                if (!selectedSec) return;
+                                const p = { ...selectedSec.widget.props };
+                                if ('posterUrl' in p) p.posterUrl = m.url;
+                                else if ('imageUrl' in p) p.imageUrl = m.url;
+                                else if ('backgroundUrl' in p) p.backgroundUrl = m.url;
+                                const nextSecs = page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: p } } : s));
+                                commitPage({ ...page, sections: nextSecs });
+                              }}
+                            >
+                              Apply
+                            </button>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                    </div>
+                  </details>
 
-              {leftTab === 'submissions' && (
-                <div style={{ display: 'grid', gap: '0.65rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong style={{ fontSize: '0.88rem' }}>Form Submissions ({submissions.length})</strong>
-                    <a className="btn btn-sm" href={`/api/stories/${story.id}/submissions.csv`} target="_blank" rel="noreferrer">CSV</a>
-                  </div>
-                  {submissions.length === 0 ? (
-                    <p className="muted" style={{ fontSize: '0.8rem' }}>No submissions yet. Publish this story to accept form entries.</p>
-                  ) : (
-                    submissions.map((sub) => (
-                      <div key={sub.id} style={{ background: '#ffffff', padding: '0.6rem', borderRadius: 10, border: '1px solid var(--border)', fontSize: '0.78rem' }}>
-                        <strong>{sub.name}</strong> ({sub.email})
-                        <div className="muted">{sub.message}</div>
-                      </div>
-                    ))
-                  )}
+                  <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Version History ({story.versionHistory.length})</summary>
+                    <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+                      <button
+                        className="btn btn-sm btn-primary"
+                        onClick={async () => {
+                          const res = await api.updateStory(story.id, page, `Checkpoint ${new Date().toLocaleTimeString()}`);
+                          setStory(res.story);
+                        }}
+                      >
+                        Save Checkpoint
+                      </button>
+                      {story.versionHistory.map((chk) => (
+                        <div key={chk.id} style={{ fontSize: '0.76rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>{chk.label}</span>
+                          <button className="btn btn-sm" onClick={() => commitPage(chk.page)}>Restore</button>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+
+                  <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Form Submissions ({submissions.length})</summary>
+                    <div style={{ marginTop: '0.5rem', display: 'grid', gap: '0.4rem' }}>
+                      <a className="btn btn-sm" href={`/api/stories/${story.id}/submissions.csv`} target="_blank" rel="noreferrer">Download CSV</a>
+                      {submissions.map((sub) => (
+                        <div key={sub.id} style={{ fontSize: '0.76rem' }}>
+                          <strong>{sub.name}</strong> ({sub.email})
+                        </div>
+                      ))}
+                    </div>
+                  </details>
                 </div>
               )}
             </div>
 
-            {/* Bottom 4-button rail (matched to app.scrollytelling.ai) */}
-            <div style={{ display: 'grid', gridTemplateColumns: hasFormSection ? 'repeat(5, 1fr)' : 'repeat(4, 1fr)', gap: '0.25rem', borderTop: '1px solid var(--border)', paddingTop: '0.65rem' }}>
-              <button className={`btn btn-sm ${leftTab === 'sections' ? 'btn-primary' : ''}`} style={{ padding: '0.35rem 0.2rem', fontSize: '0.72rem' }} onClick={() => setLeftTab('sections')}>Sections</button>
-              <button className={`btn btn-sm ${leftTab === 'styles' ? 'btn-primary' : ''}`} style={{ padding: '0.35rem 0.2rem', fontSize: '0.72rem' }} onClick={() => setLeftTab('styles')}>Styles</button>
-              <button className={`btn btn-sm ${leftTab === 'chrome' ? 'btn-primary' : ''}`} style={{ padding: '0.35rem 0.2rem', fontSize: '0.72rem' }} onClick={() => setLeftTab('chrome')}>Header</button>
-              <button className={`btn btn-sm ${leftTab === 'media' ? 'btn-primary' : ''}`} style={{ padding: '0.35rem 0.2rem', fontSize: '0.72rem' }} onClick={() => setLeftTab('media')}>Media</button>
-              {hasFormSection && (
-                <button className={`btn btn-sm ${leftTab === 'submissions' ? 'btn-primary' : ''}`} style={{ padding: '0.35rem 0.2rem', fontSize: '0.72rem' }} onClick={() => setLeftTab('submissions')}>Leads</button>
-              )}
+            {/* Bottom 4-Button Rail (100% matched to app.scrollytelling.ai) */}
+            <div className="editor-bottom-bar">
+              <button className={`btn btn-sm ${leftPanel === 'styles' ? 'btn-primary' : ''}`} onClick={() => setLeftPanel('styles')}>Styles</button>
+              <button className={`btn btn-sm ${leftPanel === 'header' ? 'btn-primary' : ''}`} onClick={() => setLeftPanel('header')}>Header</button>
+              <button className={`btn btn-sm ${leftPanel === 'footer' ? 'btn-primary' : ''}`} onClick={() => setLeftPanel('footer')}>Footer</button>
+              <button className={`btn btn-sm ${leftPanel === 'settings' ? 'btn-primary' : ''}`} onClick={() => setLeftPanel('settings')}>Settings</button>
             </div>
           </aside>
         )}
 
-        {/* Center: Live Canvas */}
+        {/* Center/Right Live Canvas */}
         <section className="editor-canvas-wrap">
-          {editorMode === 'edit' && selectedSec && typeof selectedSec.widget.props.heading === 'string' && (
-            <div style={{ padding: '0.45rem 0.9rem', background: 'var(--bg-elev)', borderBottom: '1px solid var(--border)', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-              <span className="muted" style={{ fontSize: '0.78rem', whiteSpace: 'nowrap' }}>Inline Heading:</span>
-              <input
-                className="input"
-                value={String(selectedSec.widget.props.heading)}
-                onChange={(e) => {
-                  const nextSecs = page.sections.map((s) =>
-                    s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: { ...s.widget.props, heading: e.target.value } } } : s,
-                  );
-                  commitPage({ ...page, sections: nextSecs });
-                }}
-              />
-            </div>
-          )}
           <div className="editor-viewport">
             <iframe
               title="Story Canvas"
               srcDoc={previewHtml}
               style={{
-                width: frameWidth,
-                height: frameHeight,
-                minHeight: 540,
+                width: mobileView ? 375 : '100%',
+                height: '100%',
+                minHeight: 580,
                 border: '1px solid var(--border)',
-                borderRadius: 16,
+                borderRadius: 12,
                 background: page.design.backgroundColor,
                 boxShadow: 'var(--shadow-float)',
               }}
             />
           </div>
         </section>
-
-        {/* Right: Schema-Driven Inspector, Section Theme Override, AI Prompt Bar & History */}
-        {editorMode === 'edit' && (
-          <aside className="editor-pane right">
-            <div style={{ display: 'flex', gap: '0.35rem', marginBottom: '0.9rem' }}>
-              <button className={`btn btn-sm ${rightTab === 'inspector' ? 'btn-primary' : ''}`} onClick={() => setRightTab('inspector')}>Inspector</button>
-              <button className={`btn btn-sm ${rightTab === 'versions' ? 'btn-primary' : ''}`} onClick={() => setRightTab('versions')}>History ({story.versionHistory.length})</button>
-            </div>
-
-            {errorMsg && <div className="err-box" style={{ marginBottom: '0.8rem' }}>{errorMsg}</div>}
-
-            {rightTab === 'inspector' && selectedSec && selectedDef && (
-              <div style={{ display: 'grid', gap: '1rem' }}>
-                <div style={{ background: 'var(--surface-solid)', padding: '0.75rem', borderRadius: 12, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
-                  <div style={{ fontSize: '0.76rem', color: 'var(--muted)', fontWeight: 600 }}>
-                    Tell AI how to change this {selectedDef.name} (4 cr)
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.35rem' }}>
-                    <input
-                      className="input"
-                      placeholder="e.g. Make headline punchier..."
-                      value={aiPromptText}
-                      onChange={(e) => setAiPromptText(e.target.value)}
-                    />
-                    <button
-                      className="btn btn-sm btn-primary"
-                      disabled={balance < CREDIT_COSTS.aiRewrite || !aiPromptText.trim()}
-                      onClick={async () => {
-                        const res = await api.aiAction(story.id, selectedSec.id, 'custom_prompt', { prompt: aiPromptText });
-                        onBalanceChange(res.balance);
-                        setStory(res.story);
-                        commitPage(res.story.page);
-                        setAiPromptText('');
-                      }}
-                    >
-                      Send
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                    {(['rewrite', 'shorten', 'tone'] as const).map((act) => (
-                      <button
-                        key={act}
-                        className="btn btn-sm"
-                        disabled={balance < CREDIT_COSTS.aiRewrite}
-                        onClick={async () => {
-                          const res = await api.aiAction(story.id, selectedSec.id, act);
-                          onBalanceChange(res.balance);
-                          setStory(res.story);
-                          commitPage(res.story.page);
-                        }}
-                      >
-                        {act} (-4)
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Section-level Theme Override */}
-                <details style={{ background: 'var(--surface-solid)', padding: '0.65rem 0.75rem', borderRadius: 12, border: '1px solid var(--border)' }}>
-                  <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Section Theme Override</summary>
-                  <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.6rem' }}>
-                    <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
-                      <label className="label" style={{ margin: 0, width: 65 }}>Accent</label>
-                      <input
-                        type="color"
-                        value={selectedSec.widget.theme?.accentColor || page.design.accentColor}
-                        onChange={(e) => {
-                          const nextSecs = page.sections.map((s) =>
-                            s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, accentColor: e.target.value } } } : s,
-                          );
-                          commitPage({ ...page, sections: nextSecs });
-                        }}
-                      />
-                      <label className="label" style={{ margin: 0, width: 35 }}>Bg</label>
-                      <input
-                        type="color"
-                        value={selectedSec.widget.theme?.backgroundColor || page.design.backgroundColor}
-                        onChange={(e) => {
-                          const nextSecs = page.sections.map((s) =>
-                            s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, backgroundColor: e.target.value } } } : s,
-                          );
-                          commitPage({ ...page, sections: nextSecs });
-                        }}
-                      />
-                    </div>
-                    <button
-                      className="btn btn-sm"
-                      onClick={() => {
-                        const nextSecs = page.sections.map((s) =>
-                          s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: undefined } } : s,
-                        );
-                        commitPage({ ...page, sections: nextSecs });
-                      }}
-                    >
-                      Reset to Global Tokens
-                    </button>
-                  </div>
-                </details>
-
-                <SchemaForm
-                  schema={selectedDef.schema}
-                  propsValue={selectedSec.widget.props}
-                  onChange={(nextProps) => {
-                    const nextSecs = page.sections.map((s) =>
-                      s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s,
-                    );
-                    commitPage({ ...page, sections: nextSecs });
-                  }}
-                />
-              </div>
-            )}
-
-            {rightTab === 'versions' && (
-              <div style={{ display: 'grid', gap: '0.75rem' }}>
-                <button
-                  className="btn btn-sm btn-primary"
-                  onClick={async () => {
-                    const res = await api.updateStory(story.id, page, `Checkpoint ${new Date().toLocaleTimeString()}`);
-                    setStory(res.story);
-                  }}
-                >
-                  Save Named Checkpoint
-                </button>
-                {story.versionHistory.map((chk) => (
-                  <div key={chk.id} style={{ background: 'var(--surface-solid)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
-                    <strong style={{ fontSize: '0.82rem' }}>{chk.label}</strong>
-                    <div className="muted" style={{ fontSize: '0.74rem' }}>{chk.createdAt}</div>
-                    <button className="btn btn-sm" style={{ marginTop: '0.35rem' }} onClick={() => commitPage(chk.page)}>
-                      Restore
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </aside>
-        )}
       </div>
 
       {/* Add Element / Section Modal */}
       {showAddModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 8, 8, 0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
           <div className="card" style={{ width: '100%', maxWidth: 840, maxHeight: '85vh', overflowY: 'auto', background: 'var(--surface-solid)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
               <h2 style={{ margin: 0 }}>Add Element ({widgets.length} Widgets)</h2>
@@ -941,7 +1072,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             </div>
             <div className="grid-3">
               {widgets.map((w) => (
-                <div key={w.type} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 14, padding: '0.85rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.5rem' }}>
+                <div key={w.type} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 12, padding: '0.85rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.5rem' }}>
                   <div>
                     <span className="pill">{w.editorOnly ? `editor-only · ${w.type}` : w.group}</span>
                     <div style={{ fontWeight: 700, marginTop: '0.35rem' }}>{w.name}</div>
@@ -960,6 +1091,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                       else next.push(newSec);
                       commitPage({ ...page, sections: next });
                       setSelectedSecId(newSec.id);
+                      setLeftPanel('inspector');
                       setShowAddModal(false);
                     }}
                   >
@@ -972,9 +1104,9 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         </div>
       )}
 
-      {/* Publish & Embed Modal */}
+      {/* Publish & Export Modal */}
       {showPublishModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 8, 8, 0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
           <div className="card" style={{ width: '100%', maxWidth: 640, display: 'grid', gap: '0.9rem', background: 'var(--surface-solid)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ margin: 0 }}>Publish &amp; Export</h2>
@@ -997,7 +1129,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   }
                 }}
               >
-                {story.status === 'published' ? 'Push Live Changes' : 'Publish Story'}
+                {story.status === 'published' ? 'Push Live Changes' : 'Publish story'}
               </button>
               {story.status === 'published' && (
                 <button
@@ -1018,7 +1150,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
               </button>
             </div>
             {story.status === 'published' && story.slug && (
-              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 12, padding: '0.75rem', display: 'grid', gap: '0.5rem', fontSize: '0.82rem' }}>
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 10, padding: '0.75rem', display: 'grid', gap: '0.5rem', fontSize: '0.82rem' }}>
                 <div><strong>Live URL:</strong> <a href={`/s/${story.slug}`} target="_blank" rel="noreferrer">/s/{story.slug}</a></div>
                 <div><strong>WordPress Shortcode:</strong> <code>{`[scrollytelling url="${window.location.origin}/s/${story.slug}" mode="inline" height="720"]`}</code></div>
                 <div><strong>oEmbed Discovery:</strong> <code>{`${window.location.origin}/oembed?url=${encodeURIComponent(`${window.location.origin}/s/${story.slug}`)}`}</code></div>

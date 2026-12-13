@@ -246,74 +246,36 @@ export function MarketingPage({ route, navigate, onUseTemplate, isAuthed }: Prop
   // Home marketing page
   return (
     <div className="container" style={{ display: 'grid', gap: '3rem' }}>
-      {/* Ethiack-inspired Obsidian + Electric Mint Hero */}
-      <section className="hero-mesh">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '2rem', alignItems: 'start' }}>
-          <div>
-            <span className="pill">{counts.public} Widgets · {templates.length} Templates · MCP Ready</span>
-            <h1 className="hero-mint-title">
-              AI Scroll Storytelling.
-              <br />
-              Planned, Editable, Deterministic.
-            </h1>
-          </div>
+      <section style={{ textAlign: 'center', padding: '1.5rem 0' }}>
+        <span className="pill">{counts.public} Widgets · {templates.length} Templates · MCP Ready</span>
+        <h1 style={{ fontSize: 'clamp(2.1rem, 4.6vw, 3.6rem)', maxWidth: 820, margin: '0.9rem auto', lineHeight: 1.08 }}>
+          Describe your story &rarr; AI plans every scene &rarr; edit visually &rarr; publish with one click
+        </h1>
+        <p className="muted" style={{ maxWidth: 640, margin: '0 auto 1.5rem', fontSize: '1.04rem' }}>
+          Turn a prompt, URL, PDF, Word doc, or CSV into a deterministic scroll-driven page. Manual edits are always free; pay only when generating new AI media.
+        </p>
 
-          <div style={{ display: 'grid', gap: '1rem', paddingTop: '0.5rem' }}>
-            <p className="muted" style={{ fontSize: '0.98rem', margin: 0 }}>
-              Turn a prompt, URL, PDF, Word doc, or CSV into an inspectable scene plan before a single credit is spent—then edit freely and publish with one click.
-            </p>
-            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <button className="btn btn-primary" onClick={() => navigate(isAuthed ? '/app' : '/auth/login')}>
-                <span>+</span>
-                <span>Start with 50 Credits</span>
-              </button>
-              <button className="btn" onClick={() => navigate('/widgets/scroll-video')}>
-                Open Widget Playground
-              </button>
+        <div className="composer-box" style={{ maxWidth: 720, margin: '0 auto', textAlign: 'left' }}>
+          <input
+            className="input"
+            placeholder="Describe what you want to build..."
+            value={heroPrompt}
+            onChange={(e) => setHeroPrompt(e.target.value)}
+          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+              {[
+                ['Annual Report', 'Annual report with solar/wind growth charts'],
+                ['CSV Data Story', 'Turn quarterly metrics into step-by-step charts'],
+                ['Architecture Monograph', 'Visual story with split scroll and bento grid'],
+              ].map(([label, text]) => (
+                <button key={label} type="button" className="kind-chip" onClick={() => setHeroPrompt(text)}>
+                  {label}
+                </button>
+              ))}
             </div>
-          </div>
-        </div>
-
-        {/* Stacked Pipeline Activity Rows (inspired by Image 1) */}
-        <div style={{ display: 'grid', gap: '0.5rem', marginTop: '1.75rem' }}>
-          {[
-            ['Stage 1 · Ingest', 'Normalizing prompt, URL HTML, or CSV figures into stable block IDs', 'ready'],
-            ['Stage 2 · Scene Plan', 'Proposing hero motion, charts, and breathers — user-editable before build', '0 credits'],
-            ['Stage 3 · Build & Hero', 'Compiling 35+ deterministic widgets with 4.73 KB shared scroll runtime', '48–72 cr'],
-          ].map(([stage, desc, badge]) => (
-            <div key={stage} className="recon-row">
-              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                <span className="pill">{stage}</span>
-                <span className="muted">{desc}</span>
-              </div>
-              <span style={{ fontFamily: 'var(--mono)', fontSize: '0.74rem', color: 'var(--accent)' }}>{badge}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Prompt Dock */}
-        <div className="prompt-dock">
-          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-            {[
-              ['2026 Clean Energy Annual Report', 'Annual report with solar/wind growth charts'],
-              ['CSV Data Story', 'Turn quarterly metrics into step-by-step charts'],
-              ['Product Launch Timeline', 'Hardware reveal with scroll-video hero'],
-            ].map(([label, text]) => (
-              <button key={label} type="button" className="prompt-chip" onClick={() => setHeroPrompt(text)}>
-                + {label}
-              </button>
-            ))}
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <input
-              className="input"
-              placeholder="Describe your story, paste a URL, or pick a prompt chip..."
-              value={heroPrompt}
-              onChange={(e) => setHeroPrompt(e.target.value)}
-            />
             <button
               className="btn btn-primary"
-              style={{ whiteSpace: 'nowrap' }}
               onClick={() => {
                 if (heroPrompt.trim()) {
                   localStorage.setItem(
@@ -324,7 +286,7 @@ export function MarketingPage({ route, navigate, onUseTemplate, isAuthed }: Prop
                 navigate(isAuthed ? '/app' : '/auth/login');
               }}
             >
-              Plan Scenes &rarr;
+              Start with 50 Credits &rarr;
             </button>
           </div>
         </div>
