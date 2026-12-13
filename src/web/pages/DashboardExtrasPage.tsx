@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import type { Story } from '../../core/types.ts';
 import { ARCHITECTURE_SHOWCASE_PAGE, UNSPLASH_ARCHITECTURE_PHOTOS } from '../../core/dummy-content.ts';
+import { HELP_CATEGORIES, START_HERE_CARDS, TOTAL_HELP_ARTICLES } from '../../core/help-docs.ts';
 
 export function AnalyticsPage({ navigate }: { navigate: (to: string) => void }) {
   const [range, setRange] = useState<'24h' | '7d' | '30d' | '90d'>('30d');
@@ -185,69 +186,194 @@ export function MediaLibraryPage({ navigate }: { navigate: (to: string) => void 
   );
 }
 
-const HELP_TOPICS = [
-  {
-    category: 'Getting Started',
-    title: 'How the 4-stage AI Scene Plan works',
-    body: 'Stage 1 ingests your prompt, URL, or CSV/Markdown upload. Stage 2 emits an editable scene plan (0 credits) where you can swap widgets or reorder chapters. Stage 3 & 4 build sections and hero media.',
-  },
-  {
-    category: 'Widgets & Runtime',
-    title: '35 Public Widgets + 5 Editor-Only Extras',
-    body: 'Every widget compiles deterministically from one JSON schema. Scrubbed video uses pre-extracted frames on <canvas>, never video.currentTime on scroll, and falls back cleanly for prefers-reduced-motion.',
-  },
-  {
-    category: 'Publishing & Sharing',
-    title: 'Custom Domains, WordPress & oEmbed',
-    body: 'Pro plans unlock custom domains (CNAME + TXT verification), watermark removal, unlimited published stories, and .zip export. Paste any published URL into WordPress to auto-embed via /oembed or use [scrollytelling].',
-  },
-  {
-    category: 'Credits & Billing',
-    title: 'Manual editing is always free',
-    body: 'Editing text, colors, fonts, reordering sections, and using the Widget Playground cost 0 credits. Only AI generation (48-72 cr), hero video (20 cr), AI images (4 cr), and AI edits (2-4 cr) spend credits.',
-  },
-  {
-    category: 'Integrations & MCP',
-    title: 'Connecting Claude Code, Cursor & VS Code',
-    body: 'Authenticate via OAuth 2.1 + PKCE at /mcp or create a personal stl_ API key under Settings -> Integrations. All 12 MCP tools share the exact same schema as the editor.',
-  },
-];
-
-export function HelpCenterPage() {
+export function HelpCenterPage({
+  route = '/help',
+  navigate,
+}: {
+  route?: string;
+  navigate: (to: string) => void;
+}) {
   const [search, setSearch] = useState('');
-  const filtered = HELP_TOPICS.filter(
-    (t) =>
-      !search.trim() ||
-      t.title.toLowerCase().includes(search.toLowerCase()) ||
-      t.body.toLowerCase().includes(search.toLowerCase()) ||
-      t.category.toLowerCase().includes(search.toLowerCase()),
-  );
+  const [openCats, setOpenCats] = useState<Record<string, boolean>>({ 'getting-started': true });
+
+  const parts = route.replace(/^\/help\/?/, '').split('/').filter(Boolean);
+  const activeCatSlug = parts[0] || '';
+  const activeArticleSlug = parts[1] || '';
+
+  const activeCategory = HELP_CATEGORIES.find((c) => c.slug === activeCatSlug);
+  const activeArticle = activeCategory?.articles.find((a) => a.slug === activeArticleSlug);
+
+  const q = search.trim().toLowerCase();
+  const searchResults = q
+    ? HELP_CATEGORIES.flatMap((cat) =>
+        cat.articles
+          .filter(
+            (a) =>
+              a.title.toLowerCase().includes(q) ||
+              a.summary.toLowerCase().includes(q) ||
+              a.sections.some((s) => s.body.toLowerCase().includes(q)),
+          )
+          .map((a) => ({ cat, article: a })),
+      )
+    : [];
 
   return (
-    <div className="container" style={{ display: 'grid', gap: '1.25rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <span className="pill">Documentation</span>
-          <h1 style={{ margin: '0.35rem 0 0' }}>Help center</h1>
+    <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', minHeight: 'calc(100vh - 20px)' }}>
+      {/* Left Help Center Sidebar (16 collapsible categories) */}
+      <aside style={{ borderRight: '1px solid var(--border)', padding: '1.15rem 0.85rem', background: 'var(--bg-elev)', display: 'grid', gap: '0.75rem', alignContent: 'start' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <strong style={{ cursor: 'pointer' }} onClick={() => navigate('/help')}>Help center</strong>
+          <span className="pill">{TOTAL_HELP_ARTICLES}</span>
         </div>
         <input
           className="input"
-          style={{ maxWidth: 300 }}
           placeholder="Search the docs..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-      </div>
+        <div style={{ display: 'grid', gap: '0.25rem' }}>
+          {HELP_CATEGORIES.map((cat) => {
+            const isOpen = Boolean(openCats[cat.slug] || cat.slug === activeCatSlug);
+            return (
+              <div key={cat.slug}>
+                <button
+                  className="nav-btn"
+                  style={{ fontSize: '0.8rem', padding: '0.42rem 0.55rem' }}
+                  onClick={() => setOpenCats((prev) => ({ ...prev, [cat.slug]: !isOpen }))}
+                >
+                  <span>{cat.icon} {cat.name}</span>
+                  <span className="muted" style={{ fontSize: '0.72rem' }}>{cat.articles.length}</span>
+                </button>
+                {isOpen && (
+                  <div style={{ display: 'grid', gap: '0.15rem', paddingLeft: '0.85rem', marginBottom: '0.35rem' }}>
+                    {cat.articles.map((art) => {
+                      const isCur = cat.slug === activeCatSlug && art.slug === activeArticleSlug;
+                      return (
+                        <button
+                          key={art.slug}
+                          className={`nav-btn ${isCur ? 'active' : ''}`}
+                          style={{ fontSize: '0.76rem', padding: '0.32rem 0.55rem' }}
+                          onClick={() => {
+                            setSearch('');
+                            navigate(`/help/${cat.slug}/${art.slug}`);
+                          }}
+                        >
+                          <span>{art.title}</span>
+                          {art.proOnly && <span className="pill" style={{ fontSize: '0.62rem' }}>Pro</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </aside>
 
-      <div className="grid-2">
-        {filtered.map((t) => (
-          <div key={t.title} className="card" style={{ display: 'grid', gap: '0.5rem' }}>
-            <span className="pill">{t.category}</span>
-            <h3 style={{ margin: '0.2rem 0 0' }}>{t.title}</h3>
-            <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>{t.body}</p>
-          </div>
-        ))}
-      </div>
+      {/* Main Help Center Pane */}
+      <main className="container" style={{ display: 'grid', gap: '1.5rem', alignContent: 'start' }}>
+        {q ? (
+          <>
+            <h1 style={{ margin: 0 }}>Search results for "{search}" ({searchResults.length})</h1>
+            <div className="grid-2">
+              {searchResults.map(({ cat, article }) => (
+                <div
+                  key={`${cat.slug}-${article.slug}`}
+                  className="card"
+                  style={{ cursor: 'pointer', display: 'grid', gap: '0.35rem' }}
+                  onClick={() => {
+                    setSearch('');
+                    navigate(`/help/${cat.slug}/${article.slug}`);
+                  }}
+                >
+                  <span className="pill" style={{ width: 'fit-content' }}>{cat.icon} {cat.name}</span>
+                  <h3 style={{ margin: '0.2rem 0 0' }}>{article.title}</h3>
+                  <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>{article.summary}</p>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : activeArticle && activeCategory ? (
+          <article style={{ display: 'grid', gap: '1.25rem', maxWidth: 780 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }} className="muted">
+              <button className="btn btn-sm" onClick={() => navigate('/help')}>&#8592; Help center</button>
+              <span>/</span>
+              <span>{activeCategory.icon} {activeCategory.name}</span>
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <h1 style={{ margin: 0 }}>{activeArticle.title}</h1>
+                {activeArticle.proOnly && <span className="pill">Pro</span>}
+              </div>
+              <p className="muted" style={{ fontSize: '1.02rem', marginTop: '0.45rem' }}>{activeArticle.summary}</p>
+            </div>
+            {activeArticle.sections.map((sec) => (
+              <div key={sec.heading} className="card" style={{ display: 'grid', gap: '0.4rem' }}>
+                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>{sec.heading}</h2>
+                <p style={{ margin: 0, color: '#d4d4d8' }}>{sec.body}</p>
+              </div>
+            ))}
+            {activeCategory.slug === 'elements' && (
+              <div>
+                <button className="btn btn-primary" onClick={() => navigate(`/widgets/${activeArticle.slug}`)}>
+                  Try {activeArticle.title} in Playground &rarr;
+                </button>
+              </div>
+            )}
+          </article>
+        ) : (
+          <>
+            <div>
+              <span className="pill">{HELP_CATEGORIES.length} Categories · {TOTAL_HELP_ARTICLES} Articles</span>
+              <h1 style={{ margin: '0.4rem 0 0.2rem' }}>Help center</h1>
+              <p className="muted" style={{ margin: 0 }}>Guides for scene planning, the 2-pane editor, all widgets, publishing, WordPress, Shopify, and MCP.</p>
+            </div>
+
+            {/* Start here (5 cards) */}
+            <section style={{ display: 'grid', gap: '0.75rem' }}>
+              <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Start here</h2>
+              <div className="grid-3">
+                {START_HERE_CARDS.map((c) => (
+                  <div
+                    key={c.articleSlug}
+                    className="card"
+                    style={{ cursor: 'pointer', display: 'grid', gap: '0.35rem' }}
+                    onClick={() => navigate(`/help/${c.categorySlug}/${c.articleSlug}`)}
+                  >
+                    <strong style={{ fontSize: '0.96rem' }}>{c.title}</strong>
+                    <span className="muted" style={{ fontSize: '0.82rem' }}>{c.subtitle}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* All topics (16 category cards) */}
+            <section style={{ display: 'grid', gap: '0.75rem' }}>
+              <h2 style={{ margin: 0, fontSize: '1.1rem' }}>All topics ({HELP_CATEGORIES.length})</h2>
+              <div className="grid-3">
+                {HELP_CATEGORIES.map((cat) => (
+                  <div
+                    key={cat.slug}
+                    className="card"
+                    style={{ cursor: 'pointer', display: 'grid', gap: '0.45rem' }}
+                    onClick={() => {
+                      setOpenCats((prev) => ({ ...prev, [cat.slug]: true }));
+                      navigate(`/help/${cat.slug}/${cat.articles[0].slug}`);
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong>{cat.icon} {cat.name}</strong>
+                      <span className="pill">{cat.articles.length}</span>
+                    </div>
+                    <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>{cat.description}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
+      </main>
     </div>
   );
 }

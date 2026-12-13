@@ -215,7 +215,7 @@ export function App() {
                   <span>Widgets</span>
                   <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.7 }}>35</span>
                 </button>
-                <button className={`nav-btn ${route === '/help' ? 'active' : ''}`} onClick={() => navigate('/help')}>
+                <button className={`nav-btn ${route.startsWith('/help') ? 'active' : ''}`} onClick={() => navigate('/help')}>
                   <span>Help</span>
                 </button>
               </nav>
@@ -267,8 +267,8 @@ export function App() {
           <AnalyticsPage navigate={navigate} />
         ) : route === '/media' ? (
           <MediaLibraryPage navigate={navigate} />
-        ) : route === '/help' ? (
-          <HelpCenterPage />
+        ) : route.startsWith('/help') ? (
+          <HelpCenterPage route={route} navigate={navigate} />
         ) : route === '/settings' ? (
           <SettingsPage onBalanceChange={setBalance} />
         ) : route === '/app' ? (
