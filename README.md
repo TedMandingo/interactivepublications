@@ -4,9 +4,9 @@ A deterministic, scroll-driven storytelling platform with an editable AI scene-p
 
 ## Deploy to Render
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/TedMandingo/interactivereports)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/TedMandingo/interactivepublications)
 
-Direct Blueprint URL: https://render.com/deploy?repo=https://github.com/TedMandingo/interactivereports
+Direct Blueprint URL: https://render.com/deploy?repo=https://github.com/TedMandingo/interactivepublications
 
 > Configured via [render.yaml](render.yaml) (Node `24.0.0`, `npm install && npm run build`, `npm run start`, `/api/health` health check).
 
