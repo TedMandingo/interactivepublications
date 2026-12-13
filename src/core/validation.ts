@@ -29,7 +29,9 @@ function isSafeUri(val: string): boolean {
 
 function isSafeImageUri(val: string): boolean {
   if (val === '') return true;
-  return val.startsWith('https://') || val.startsWith('data:');
+  if (val.startsWith('https://') || val.startsWith('data:')) return true;
+  if ((val.startsWith('/app-assets/') || val.startsWith('/api/media/')) && !val.startsWith('//')) return true;
+  return false;
 }
 
 function validatePropValue(
@@ -290,7 +292,9 @@ export function validateWidgetInstance(
     validatePartStyles(raw.partStyles, issues);
   }
 
+  const isStandaloneCustomImage = def.type === 'custom' && props.displayMode === 'image';
   for (const req of def.schema.required) {
+    if (isStandaloneCustomImage && (req === 'heading' || req === 'body')) continue;
     const val = props[req];
     if (val === undefined || val === null || val === '') {
       issues.push({ field: `props.${req}`, code: 'REQUIRED', message: `Missing required prop "${req}"` });

@@ -2,6 +2,7 @@ import type { DesignTokens, Page, PlaygroundWcfg, Story, Template, User, WidgetD
 import type { GenerationInput, ScenePlan, SourceDocument } from '../core/generation.ts';
 import type { GenerationJob } from '../server/store.ts';
 import type { PlanSpec } from '../core/pricing.ts';
+import type { AiImageModel, WorkspaceMediaItem } from '../core/media.ts';
 
 const TOKEN_KEY = 'scrollcraft_session_token';
 
@@ -173,11 +174,22 @@ export const api = {
     id: string,
     sectionId: string,
     action: 'rewrite' | 'shorten' | 'tone' | 'swap_image' | 'ai_spotlight' | 'custom_prompt',
-    opts?: { tone?: string; prompt?: string; partPath?: string },
+    opts?: { tone?: string; prompt?: string; partPath?: string; modelId?: string },
   ) =>
-    apiFetch<{ story: Story; balance: number; cost: number; modifiedPartPath?: string }>(`/api/stories/${id}/ai-action`, {
+    apiFetch<{ story: Story; balance: number; cost: number; modifiedPartPath?: string; generatedItem?: WorkspaceMediaItem }>(`/api/stories/${id}/ai-action`, {
       method: 'POST',
       body: JSON.stringify({ sectionId, action, ...(opts ?? {}) }),
+    }),
+  listMedia: () => apiFetch<{ items: WorkspaceMediaItem[]; models: AiImageModel[] }>('/api/media'),
+  uploadMedia: (body: { filename: string; mimeType: string; dataUri: string }) =>
+    apiFetch<{ item: WorkspaceMediaItem; items: WorkspaceMediaItem[] }>('/api/media/upload', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  generateMedia: (body: { prompt: string; modelId?: string; storyId?: string; accent?: string; bg?: string }) =>
+    apiFetch<{ item: WorkspaceMediaItem; items: WorkspaceMediaItem[]; balance: number; cost: number }>('/api/media/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   duplicateStory: (id: string) =>
     apiFetch<{ story: Story }>(`/api/stories/${id}/duplicate`, { method: 'POST' }),

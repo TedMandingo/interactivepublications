@@ -19,7 +19,8 @@ import { buildDeterministicInlineImageUri, buildRocketFrameSvg } from '../core/r
 import { getTemplateById, TEMPLATE_CATEGORIES, TEMPLATES } from '../core/templates.ts';
 import { DUMMY_ASSETS, getDummyAsset } from '../core/dummy-content.ts';
 import { exportStoryToZip } from '../core/zip.ts';
-import { applyPartAiPrompt, inferTargetPartFromPrompt } from '../core/subparts.ts';
+import { applyPartAiPrompt, inferTargetPartFromPrompt, isImagePartPath, setPartValue } from '../core/subparts.ts';
+import { AI_IMAGE_MODELS } from '../core/media.ts';
 import { AppStore } from './store.ts';
 import { handleMcpJsonRpc, TokenBucketRateLimiter, type McpAuthContext } from './mcp.ts';
 
@@ -56,8 +57,8 @@ async function readBody(req: http.IncomingMessage, maxBytes = 2_000_000): Promis
   });
 }
 
-async function readJson<T = Record<string, unknown>>(req: http.IncomingMessage): Promise<T> {
-  const raw = await readBody(req);
+async function readJson<T = Record<string, unknown>>(req: http.IncomingMessage, maxBytes = 2_000_000): Promise<T> {
+  const raw = await readBody(req, maxBytes);
   if (!raw.trim()) return {} as T;
   return JSON.parse(raw) as T;
 }
@@ -127,6 +128,18 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
         const svg = Buffer.from(dataUri.replace(/^data:image\/svg\+xml;base64,/, ''), 'base64').toString('utf8');
         res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
         res.end(svg);
+        return;
+      }
+
+      const mediaFileMatch = pathname.match(/^\/api\/media\/([^/]+)\/file$/);
+      if (mediaFileMatch && method === 'GET') {
+        const file = store.getWorkspaceMediaFile(mediaFileMatch[1]);
+        if (!file) {
+          json(res, 404, { error: 'MEDIA_NOT_FOUND' });
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': file.mimeType, 'Cache-Control': 'public, max-age=86400' });
+        res.end(file.buffer);
         return;
       }
 
@@ -684,49 +697,81 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
               tone?: string;
               prompt?: string;
               partPath?: string;
+              modelId?: string;
             }>(req);
-            const cost = CREDIT_COSTS.aiRewrite;
-            store.appendLedger({
-              workspaceId: workspace.id,
-              userId: user.id,
-              storyId: story.id,
-              reason: body.action === 'ai_spotlight' ? 'ai_spotlight' : 'ai_rewrite',
-              amount: -cost,
-              metadata: { action: body.action, sectionId: body.sectionId, prompt: body.prompt, partPath: body.partPath },
-            });
             const nextPage: Page = structuredClone(story.page);
             const sec = nextPage.sections.find((s) => s.id === body.sectionId);
+            const inferredPart = sec && !body.partPath?.trim() && body.prompt?.trim()
+              ? inferTargetPartFromPrompt(sec.widget, body.prompt)
+              : null;
+            const effectivePart = body.partPath?.trim() || inferredPart || '';
+            const isImageIntent =
+              body.action === 'swap_image' ||
+              (isImagePartPath(effectivePart) &&
+                Boolean(body.prompt?.trim()) &&
+                !/\b(round|rounded|corner|corners|pill|border|outline|stroke|frame|padding|space|margin|width|height|size|bigger|smaller|color|navy|blue|red|gold|transparent)\b/i.test(body.prompt || ''));
+
             let modifiedPartPath: string | undefined;
-            if (sec) {
-              const inferredPart = !body.partPath?.trim() && body.prompt?.trim()
-                ? inferTargetPartFromPrompt(sec.widget, body.prompt)
-                : null;
-              const effectivePart = body.partPath?.trim() || inferredPart || '';
-              if (effectivePart) {
-                sec.widget = applyPartAiPrompt(sec.widget, effectivePart, body.action, {
-                  tone: body.tone,
-                  prompt: body.prompt,
-                });
-                modifiedPartPath = effectivePart === '__root__' ? undefined : effectivePart;
-              } else if (body.prompt && body.prompt.trim()) {
-                if (typeof sec.widget.props.heading === 'string') {
-                  sec.widget.props.heading = `${sec.widget.props.heading} — ${body.prompt.trim().slice(0, 60)}`;
-                }
-                if (typeof sec.widget.props.subheading === 'string') {
-                  sec.widget.props.subheading = `Updated per instruction ("${body.prompt.trim().slice(0, 80)}"): ${sec.widget.props.subheading}`.slice(0, 260);
-                }
-              } else {
-                if (typeof sec.widget.props.heading === 'string') {
-                  sec.widget.props.heading =
-                    body.action === 'shorten'
-                      ? sec.widget.props.heading.split(' ').slice(0, 5).join(' ')
-                      : `${sec.widget.props.heading} (${body.tone || body.action})`;
-                }
-                if (typeof sec.widget.props.subheading === 'string') {
-                  sec.widget.props.subheading =
-                    body.action === 'shorten'
-                      ? sec.widget.props.subheading.slice(0, 90)
-                      : `Refined via AI ${body.action}: ${sec.widget.props.subheading}`;
+            let cost: number;
+            let generatedItem: ReturnType<typeof store.generateAiMedia>['item'] | undefined;
+            let balance: number;
+
+            if (sec && isImageIntent) {
+              const targetPart = isImagePartPath(effectivePart) ? effectivePart : 'imageUrl';
+              const promptUsed = body.prompt?.trim() || String(sec.widget.props.heading || nextPage.title || 'Editorial visual');
+              const gen = store.generateAiMedia({
+                workspaceId: workspace.id,
+                userId: user.id,
+                storyId: story.id,
+                prompt: promptUsed,
+                modelId: body.modelId,
+                accent: nextPage.design.accentColor,
+                bg: nextPage.design.backgroundColor,
+              });
+              generatedItem = gen.item;
+              cost = gen.cost;
+              balance = gen.balance;
+              const nextProps = setPartValue(sec.widget.props, targetPart, gen.item.url);
+              if (nextProps) sec.widget = { ...sec.widget, props: nextProps };
+              modifiedPartPath = targetPart;
+            } else {
+              cost = CREDIT_COSTS.aiRewrite;
+              const ledger = store.appendLedger({
+                workspaceId: workspace.id,
+                userId: user.id,
+                storyId: story.id,
+                reason: body.action === 'ai_spotlight' ? 'ai_spotlight' : 'ai_rewrite',
+                amount: -cost,
+                metadata: { action: body.action, sectionId: body.sectionId, prompt: body.prompt, partPath: body.partPath },
+              });
+              balance = ledger.balanceAfter;
+              if (sec) {
+                if (effectivePart) {
+                  sec.widget = applyPartAiPrompt(sec.widget, effectivePart, body.action, {
+                    tone: body.tone,
+                    prompt: body.prompt,
+                  });
+                  modifiedPartPath = effectivePart === '__root__' ? undefined : effectivePart;
+                } else if (body.prompt && body.prompt.trim()) {
+                  if (typeof sec.widget.props.heading === 'string') {
+                    sec.widget.props.heading = `${sec.widget.props.heading} — ${body.prompt.trim().slice(0, 60)}`;
+                  }
+                  if (typeof sec.widget.props.subheading === 'string') {
+                    sec.widget.props.subheading = `Updated per instruction ("${body.prompt.trim().slice(0, 80)}"): ${sec.widget.props.subheading}`.slice(0, 260);
+                  }
+                } else {
+                  if (typeof sec.widget.props.heading === 'string') {
+                    sec.widget.props.heading =
+                      body.action === 'shorten'
+                        ? sec.widget.props.heading.split(' ').slice(0, 5).join(' ')
+                        : `${sec.widget.props.heading} (${body.tone || body.action})`;
+                  }
+                  if (typeof sec.widget.props.subheading === 'string') {
+                    sec.widget.props.subheading =
+                      body.action === 'shorten'
+                        ? sec.widget.props.subheading.slice(0, 90)
+                        : `Refined via AI ${body.action}: ${sec.widget.props.subheading}`;
+                  }
                 }
               }
             }
@@ -734,9 +779,15 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
               storyId,
               userId: user.id,
               page: nextPage,
-              checkpointLabel: `AI ${body.action}`,
+              checkpointLabel: generatedItem ? `AI image: ${generatedItem.title}` : `AI ${body.action}`,
             });
-            json(res, 200, { story: updated, balance: store.getCreditBalance(workspace.id), cost, ...(modifiedPartPath ? { modifiedPartPath } : {}) });
+            json(res, 200, {
+              story: updated,
+              balance,
+              cost,
+              ...(modifiedPartPath ? { modifiedPartPath } : {}),
+              ...(generatedItem ? { generatedItem } : {}),
+            });
             return;
           }
 
@@ -770,6 +821,7 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
             const exp = exportStoryToZip(story.slug || story.id, story.page, {
               includeFrames,
               hostedUrl: story.slug ? `${baseUrl}/s/${story.slug}` : undefined,
+              assetMap: store.getWorkspaceMediaAssetMap(workspace.id),
             });
             res.writeHead(200, {
               'Content-Type': 'application/zip',
@@ -802,6 +854,49 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
             res.end(csv);
             return;
           }
+        }
+
+        if (pathname === '/api/media' && method === 'GET') {
+          json(res, 200, { items: store.listWorkspaceMedia(workspace.id), models: AI_IMAGE_MODELS });
+          return;
+        }
+
+        if (pathname === '/api/media/upload' && method === 'POST') {
+          const body = await readJson<{ filename: string; mimeType: string; dataUri: string }>(req, 4_000_000);
+          const item = store.saveUploadedMedia({
+            workspaceId: workspace.id,
+            filename: body.filename || 'upload.png',
+            mimeType: body.mimeType || 'image/png',
+            dataUri: body.dataUri || '',
+          });
+          json(res, 201, { item, items: store.listWorkspaceMedia(workspace.id) });
+          return;
+        }
+
+        if (pathname === '/api/media/generate' && method === 'POST') {
+          const body = await readJson<{
+            prompt: string;
+            modelId?: string;
+            storyId?: string;
+            accent?: string;
+            bg?: string;
+          }>(req);
+          const generated = store.generateAiMedia({
+            workspaceId: workspace.id,
+            userId: user.id,
+            storyId: body.storyId,
+            prompt: body.prompt || '',
+            modelId: body.modelId,
+            accent: body.accent,
+            bg: body.bg,
+          });
+          json(res, 201, {
+            item: generated.item,
+            items: store.listWorkspaceMedia(workspace.id),
+            balance: generated.balance,
+            cost: generated.cost,
+          });
+          return;
         }
 
         // ── GENERATION PIPELINE ENDPOINTS ─────────────────────────────────────

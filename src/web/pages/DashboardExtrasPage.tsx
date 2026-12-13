@@ -83,9 +83,25 @@ export function AnalyticsPage({ navigate }: { navigate: (to: string) => void }) 
 
 export function MediaLibraryPage({ navigate }: { navigate: (to: string) => void }) {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'architecture' | 'interior' | 'samples'>('all');
-  const [uploaded, setUploaded] = useState<Array<{ id: string; title: string; category: string; url: string }>>([]);
+  const [filter, setFilter] = useState<'all' | 'workspace' | 'architecture' | 'interior' | 'samples'>('all');
+  const [workspaceItems, setWorkspaceItems] = useState<Array<{ id: string; title: string; category: string; url: string }>>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .listMedia()
+      .then((res) =>
+        setWorkspaceItems(
+          res.items.map((m) => ({
+            id: m.id,
+            title: m.title,
+            category: 'workspace',
+            url: m.url,
+          })),
+        ),
+      )
+      .catch(() => {});
+  }, []);
 
   const sampleItems = [
     { id: 'smp-1', title: 'Sample Plate 01 (SVG)', category: 'samples', url: '/app-assets/samples/sample-1.svg' },
@@ -94,7 +110,7 @@ export function MediaLibraryPage({ navigate }: { navigate: (to: string) => void 
     { id: 'smp-4', title: 'Sample Plate 04 (SVG)', category: 'samples', url: '/app-assets/samples/sample-4.svg' },
   ];
 
-  const allItems = [...uploaded, ...UNSPLASH_ARCHITECTURE_PHOTOS, ...sampleItems];
+  const allItems = [...workspaceItems, ...UNSPLASH_ARCHITECTURE_PHOTOS, ...sampleItems];
   const visible = allItems.filter((item) => {
     if (filter !== 'all' && item.category !== filter) return false;
     if (query.trim() && !item.title.toLowerCase().includes(query.toLowerCase())) return false;
@@ -117,13 +133,30 @@ export function MediaLibraryPage({ navigate }: { navigate: (to: string) => void 
               style={{ display: 'none' }}
               onChange={(e) => {
                 const file = e.target.files?.[0];
+                e.currentTarget.value = '';
                 if (!file) return;
                 const reader = new FileReader();
-                reader.onload = () => {
-                  setUploaded((prev) => [
-                    { id: `up-${Date.now()}`, title: file.name, category: 'architecture', url: String(reader.result || '') },
-                    ...prev,
-                  ]);
+                reader.onload = async () => {
+                  try {
+                    const res = await api.uploadMedia({
+                      filename: file.name,
+                      mimeType: file.type || 'image/png',
+                      dataUri: String(reader.result || ''),
+                    });
+                    setWorkspaceItems(
+                      res.items.map((m) => ({
+                        id: m.id,
+                        title: m.title,
+                        category: 'workspace',
+                        url: m.url,
+                      })),
+                    );
+                  } catch {
+                    setWorkspaceItems((prev) => [
+                      { id: `up-${Date.now()}`, title: file.name, category: 'workspace', url: String(reader.result || '') },
+                      ...prev,
+                    ]);
+                  }
                 };
                 reader.readAsDataURL(file);
               }}
@@ -149,7 +182,7 @@ export function MediaLibraryPage({ navigate }: { navigate: (to: string) => void 
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        {(['all', 'architecture', 'interior', 'samples'] as const).map((f) => (
+        {(['all', 'workspace', 'architecture', 'interior', 'samples'] as const).map((f) => (
           <button key={f} className={`btn btn-sm ${filter === f ? 'btn-primary' : ''}`} onClick={() => setFilter(f)}>
             {f}
           </button>

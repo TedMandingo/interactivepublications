@@ -471,6 +471,30 @@ ${s} .sc-ais-val { font-size: clamp(2rem, 5vw, 3.5rem); font-weight: 800; color:
   }
 
   if (type === 'custom') {
+    const displayMode = props.displayMode === 'image' ? 'image' : 'editorial';
+    if (displayMode === 'image') {
+      const rawImg = typeof props.imageUrl === 'string' ? props.imageUrl.trim() : '';
+      const alt = String(props.altText || props.heading || 'Story image');
+      const linkUrl = typeof props.imageLinkUrl === 'string' ? props.imageLinkUrl.trim() : '';
+      const newTab = Boolean(props.imageLinkNewTab);
+      const inner = rawImg
+        ? `<img data-sc-part="imageUrl" data-sc-part-label="Image" src="${escapeAttr(img(rawImg, alt))}" alt="${escapeAttr(alt)}" style="width:100%;display:block;border-radius:14px;object-fit:cover" loading="lazy" />`
+        : `<div data-sc-part="imageUrl" data-sc-part-label="Image" class="sc-img-empty">
+             <div style="font-size:1.75rem;line-height:1">&#128444;&#65039;</div>
+             <strong style="font-size:0.95rem">No image yet</strong>
+             <span style="font-size:0.82rem;opacity:0.75">Click Change image to Generate with AI, Upload a file, or pick from Media library</span>
+           </div>`;
+      const wrapped = rawImg && linkUrl
+        ? `<a href="${escapeAttr(linkUrl)}"${newTab ? ' target="_blank" rel="noopener noreferrer"' : ''} style="display:block;color:inherit;text-decoration:none;cursor:pointer">${inner}</a>`
+        : inner;
+      return {
+        css: `
+${s} .sc-img-empty { min-height: 240px; border: 2px dashed rgba(148,163,184,0.45); background: rgba(148,163,184,0.08); border-radius: 14px; display: grid; place-content: center; justify-items: center; text-align: center; gap: 0.45rem; padding: 2rem; color: var(--sc-w-text); cursor: pointer; }
+`,
+        html: `<div class="sc-container" data-sc-standalone-image="true">${wrapped}</div>`,
+      };
+    }
+
     const heading = String(props.heading ?? '');
     const body = String(props.body ?? '');
     const ctaLabel = String(props.ctaLabel ?? '');

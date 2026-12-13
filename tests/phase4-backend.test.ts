@@ -313,4 +313,101 @@ describe('Phase 4-8 Backend — Generation, Credits, Publishing, ZIP, OAuth 2.1 
     assert.equal(forbiddenUpd.result.isError, true);
     assert.ok(forbiddenUpd.result.content[0].text.includes('MCP_ORIGIN_FORBIDDEN'));
   });
+
+  it('supports three ways to set an image (AI generate with credit accounting, free upload, workspace Media library reuse)', async () => {
+    const ctx = startTestApp();
+    const reg = (
+      await ctx.request('POST', '/api/auth/register', {
+        headers: { 'Content-Type': 'application/json' },
+        body: { email: 'media-owner@example.com', name: 'Media Owner', password: 'password123' },
+      })
+    ).json<{ token: string; balance: number }>();
+    assert.equal(reg.balance, 50);
+
+    // 1. Generate with AI (default GPT Image 2 = 4 credits)
+    const gen1Res = await ctx.request('POST', '/api/media/generate', {
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` },
+      body: { prompt: 'a barista pouring latte art, warm morning light, shallow depth of field' },
+    });
+    assert.equal(gen1Res.status, 201);
+    const gen1 = gen1Res.json<{ item: { id: string; url: string; source: string }; balance: number; cost: number }>();
+    assert.equal(gen1.cost, 4);
+    assert.equal(gen1.balance, 46);
+    assert.equal(gen1.item.source, 'ai');
+    assert.ok(gen1.item.url.startsWith('/api/media/med_'));
+
+    // Public image endpoint serves rendered SVG binary
+    const file1 = await ctx.request('GET', gen1.item.url);
+    assert.equal(file1.status, 200);
+    assert.equal(file1.headers['content-type'], 'image/svg+xml');
+    assert.ok(file1.body.toString('utf8').includes('<svg'));
+
+    // 2. Regenerate with another prompt / model (FLUX.2 Pro = 6 credits)
+    const gen2Res = await ctx.request('POST', '/api/media/generate', {
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` },
+      body: { prompt: 'coffee beans pouring into a steel pot', modelId: 'flux-2-pro' },
+    });
+    assert.equal(gen2Res.status, 201);
+    const gen2 = gen2Res.json<{ item: { url: string }; balance: number; cost: number }>();
+    assert.equal(gen2.cost, 6);
+    assert.equal(gen2.balance, 40);
+    assert.notEqual(gen2.item.url, gen1.item.url);
+
+    // 3. Free Upload to persistent workspace Media library (0 credits)
+    const tinyPngDataUri = `data:image/png;base64,${Buffer.from('fake-png-bytes').toString('base64')}`;
+    const upRes = await ctx.request('POST', '/api/media/upload', {
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` },
+      body: { filename: 'coffee-roast.png', mimeType: 'image/png', dataUri: tinyPngDataUri },
+    });
+    assert.equal(upRes.status, 201);
+    const up = upRes.json<{ item: { url: string; source: string }; items: Array<{ id: string }> }>();
+    assert.equal(up.item.source, 'upload');
+    assert.equal(up.items.length, 3);
+
+    const listRes = await ctx.request('GET', '/api/media', {
+      headers: { Authorization: `Bearer ${reg.token}` },
+    });
+    assert.equal(listRes.status, 200);
+    const listed = listRes.json<{ items: Array<{ url: string }>; models: Array<{ id: string }> }>();
+    assert.equal(listed.items.length, 3);
+    assert.equal(listed.models.length, 6);
+
+    // 4. AI chat action targeting standalone Image section generates image in place (-4 credits)
+    const createdStory = (
+      await ctx.request('POST', '/api/stories', {
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` },
+        body: {
+          page: {
+            title: 'Nordic Roast',
+            design: DEFAULT_DESIGN_TOKENS,
+            sections: [
+              {
+                id: 'sec-img-only',
+                origin: 'manual',
+                widget: { type: 'custom', props: { displayMode: 'image', imageUrl: '' } },
+              },
+            ],
+          },
+        },
+      })
+    ).json<{ story: { id: string } }>();
+
+    const chatImgRes = await ctx.request('POST', `/api/stories/${createdStory.story.id}/ai-action`, {
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` },
+      body: { sectionId: 'sec-img-only', action: 'custom_prompt', prompt: 'morning sunlight over roasted espresso beans' },
+    });
+    assert.equal(chatImgRes.status, 200);
+    const chatImg = chatImgRes.json<{
+      story: { page: { sections: Array<{ widget: { props: Record<string, unknown> } }> } };
+      balance: number;
+      cost: number;
+      modifiedPartPath?: string;
+      generatedItem?: { url: string };
+    }>();
+    assert.equal(chatImg.cost, 4);
+    assert.equal(chatImg.balance, 36);
+    assert.equal(chatImg.modifiedPartPath, 'imageUrl');
+    assert.ok(chatImg.generatedItem?.url.startsWith('/api/media/med_'));
+    assert.equal(chatImg.story.page.sections[0].widget.props.imageUrl, chatImg.generatedItem?.url);
+  });
 });

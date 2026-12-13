@@ -270,6 +270,7 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
         [data-sc-widget] img, [data-sc-widget] a { -webkit-user-drag: none; }
         [data-sc-widget]:hover { outline: 2px dashed rgba(59, 130, 246, 0.72); outline-offset: -2px; }
         ${hasSelection ? `[data-sc-widget="${escapeAttr(opts.editorSelectedSectionId!)}"] [data-sc-part]:hover,` : ''}
+        [data-sc-standalone-image="true"] [data-sc-part]:hover,
         [data-sc-widget-type="stacking-cards"] [data-sc-part]:hover,
         [data-sc-widget-type="stacking-images"] [data-sc-part]:hover,
         [data-sc-widget-type="carousel"] [data-sc-part]:hover,
@@ -724,7 +725,8 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
 
             var nextPartPath = '';
             var nextPartLabel = '';
-            if (secId === selId || COLLECTION_WIDGETS[widgetType]) {
+            var isStandaloneImg = Boolean(sec.querySelector && sec.querySelector('[data-sc-standalone-image="true"]'));
+            if (secId === selId || COLLECTION_WIDGETS[widgetType] || isStandaloneImg) {
               if (directPartEl) {
                 nextPartPath = directPartEl.getAttribute('data-sc-part') || '';
                 nextPartLabel = directPartEl.getAttribute('data-sc-part-label') || nextPartPath;

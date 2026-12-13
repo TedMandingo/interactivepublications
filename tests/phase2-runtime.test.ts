@@ -382,4 +382,52 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
     assert.equal(brandBlueApplied.partStyles?.heading?.color, '#1c69d4');
     assert.equal((brandBlueApplied.props as Record<string, unknown>).heading, originalHeading);
   });
+
+  it('supports standalone Image element empty placeholder, custom link, 20px border radius, and media URIs', () => {
+    const emptyImageCheck = validateWidgetInstance({
+      type: 'custom' as const,
+      props: { displayMode: 'image', imageUrl: '' },
+    });
+    assert.equal(emptyImageCheck.ok, true);
+    if (!emptyImageCheck.ok) return;
+
+    assert.equal(
+      inferTargetPartFromPrompt(emptyImageCheck.value, 'a barista pouring latte art, warm morning light'),
+      'imageUrl',
+    );
+
+    const emptyHtml = renderStory({
+      title: 'Empty Image Story',
+      design: DEFAULT_DESIGN_TOKENS,
+      sections: [{ id: 'sec-img-1', origin: 'manual', widget: emptyImageCheck.value }],
+    });
+    assert.ok(emptyHtml.includes('data-sc-standalone-image="true"'));
+    assert.ok(emptyHtml.includes('data-sc-part="imageUrl"'));
+    assert.ok(emptyHtml.includes('No image yet'));
+
+    const filledImageCheck = validateWidgetInstance({
+      type: 'custom' as const,
+      props: {
+        displayMode: 'image',
+        imageUrl: '/api/media/med_sample123/file',
+        imageLinkUrl: 'https://example.com/roastery',
+        imageLinkNewTab: true,
+        altText: 'Latte art pour',
+      },
+      partStyles: {
+        imageUrl: { borderRadius: '20px' },
+      },
+    });
+    assert.equal(filledImageCheck.ok, true);
+    if (!filledImageCheck.ok) return;
+
+    const filledHtml = renderStory({
+      title: 'Filled Image Story',
+      design: DEFAULT_DESIGN_TOKENS,
+      sections: [{ id: 'sec-img-2', origin: 'manual', widget: filledImageCheck.value }],
+    });
+    assert.ok(filledHtml.includes('src="/api/media/med_sample123/file"'));
+    assert.ok(filledHtml.includes('href="https://example.com/roastery" target="_blank" rel="noopener noreferrer"'));
+    assert.ok(filledHtml.includes('border-radius:20px !important'));
+  });
 });

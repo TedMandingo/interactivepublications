@@ -97,7 +97,7 @@ export function buildZipArchive(entries: ZipFileEntry[]): Buffer {
 export function exportStoryToZip(
   slug: string,
   page: Page,
-  opts: { includeFrames?: boolean; hostedUrl?: string } = {},
+  opts: { includeFrames?: boolean; hostedUrl?: string; assetMap?: Record<string, string> } = {},
 ): {
   zipBuffer: Buffer;
   files: string[];
@@ -159,6 +159,7 @@ export function exportStoryToZip(
   const html = renderStory(exportPage, {
     inlineImages: true,
     watermark: false,
+    ...(opts.assetMap ? { assetMap: opts.assetMap } : {}),
     ...(scrollVideoSec && includeFrames ? { framesPathOverride: './frames/' } : {}),
   });
 

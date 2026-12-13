@@ -22,6 +22,11 @@ import type {
   WorkspaceRole,
 } from '../core/types.ts';
 import { CREDIT_COSTS, PRICING_PLANS } from '../core/pricing.ts';
+import {
+  buildAiGeneratedImageSvg,
+  getAiImageModel,
+  type WorkspaceMediaItem,
+} from '../core/media.ts';
 import { validatePage } from '../core/validation.ts';
 import { renderStory } from '../core/render/engine.ts';
 import {
@@ -237,6 +242,19 @@ export class AppStore {
         metadata_json TEXT,
         created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS workspace_media (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        title TEXT NOT NULL,
+        prompt TEXT,
+        model_id TEXT,
+        credits_spent INTEGER NOT NULL DEFAULT 0,
+        mime_type TEXT NOT NULL,
+        data_uri TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_workspace_media_ws ON workspace_media(workspace_id, created_at DESC);
     `);
   }
 
@@ -1350,6 +1368,141 @@ export class AppStore {
       error: r.error ? String(r.error) : undefined,
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
+    };
+  }
+
+  public listWorkspaceMedia(workspaceId: string): WorkspaceMediaItem[] {
+    const rows = this.db
+      .prepare('SELECT id, workspace_id, source, title, prompt, model_id, credits_spent, mime_type, created_at FROM workspace_media WHERE workspace_id = ? ORDER BY created_at DESC')
+      .all(workspaceId) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      workspaceId: String(r.workspace_id),
+      source: r.source === 'ai' ? 'ai' : 'upload',
+      title: String(r.title),
+      prompt: r.prompt ? String(r.prompt) : undefined,
+      modelId: r.model_id ? String(r.model_id) : undefined,
+      creditsSpent: Number(r.credits_spent ?? 0),
+      mimeType: String(r.mime_type),
+      url: `/api/media/${String(r.id)}/file`,
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  public getWorkspaceMediaFile(id: string): { mimeType: string; buffer: Buffer; dataUri: string } | null {
+    const row = this.db
+      .prepare('SELECT mime_type, data_uri FROM workspace_media WHERE id = ?')
+      .get(id) as { mime_type: string; data_uri: string } | undefined;
+    if (!row) return null;
+    const dataUri = String(row.data_uri);
+    const comma = dataUri.indexOf(',');
+    const meta = comma >= 0 ? dataUri.slice(0, comma) : '';
+    const rawPayload = comma >= 0 ? dataUri.slice(comma + 1) : dataUri;
+    const isBase64 = meta.includes(';base64');
+    const buffer = isBase64
+      ? Buffer.from(rawPayload, 'base64')
+      : Buffer.from(decodeURIComponent(rawPayload), 'utf8');
+    return { mimeType: String(row.mime_type), buffer, dataUri };
+  }
+
+  public getWorkspaceMediaAssetMap(workspaceId: string): Record<string, string> {
+    const rows = this.db
+      .prepare('SELECT id, data_uri FROM workspace_media WHERE workspace_id = ?')
+      .all(workspaceId) as Array<{ id: string; data_uri: string }>;
+    const map: Record<string, string> = {};
+    for (const r of rows) {
+      map[`/api/media/${String(r.id)}/file`] = String(r.data_uri);
+    }
+    return map;
+  }
+
+  public saveUploadedMedia(params: {
+    workspaceId: string;
+    filename: string;
+    mimeType: string;
+    dataUri: string;
+  }): WorkspaceMediaItem {
+    const mime = params.mimeType.startsWith('image/') ? params.mimeType : 'image/png';
+    if (!params.dataUri.startsWith('data:image/')) {
+      throw new Error('INVALID_MEDIA: Uploaded asset must be a valid image data URI.');
+    }
+    if (params.dataUri.length > 3_600_000) {
+      throw new Error('INVALID_MEDIA: Uploaded image exceeds maximum 2.5 MB size.');
+    }
+    const id = `med_${randomUUID().slice(0, 12)}`;
+    const now = this.now();
+    const cleanTitle = (params.filename || 'Uploaded image').trim().slice(0, 120) || 'Uploaded image';
+    this.db
+      .prepare(
+        `INSERT INTO workspace_media (id, workspace_id, source, title, prompt, model_id, credits_spent, mime_type, data_uri, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, params.workspaceId, 'upload', cleanTitle, null, null, 0, mime, params.dataUri, now);
+    return {
+      id,
+      workspaceId: params.workspaceId,
+      source: 'upload',
+      title: cleanTitle,
+      creditsSpent: 0,
+      mimeType: mime,
+      url: `/api/media/${id}/file`,
+      createdAt: now,
+    };
+  }
+
+  public generateAiMedia(params: {
+    workspaceId: string;
+    userId: string;
+    storyId?: string;
+    prompt: string;
+    modelId?: string;
+    accent?: string;
+    bg?: string;
+  }): { item: WorkspaceMediaItem; balance: number; cost: number } {
+    const prompt = params.prompt.trim();
+    if (!prompt) {
+      throw new Error('INVALID_PROMPT: Image prompt cannot be empty.');
+    }
+    const model = getAiImageModel(params.modelId);
+    const id = `med_${randomUUID().slice(0, 12)}`;
+    const now = this.now();
+    const ledger = this.appendLedger({
+      workspaceId: params.workspaceId,
+      userId: params.userId,
+      storyId: params.storyId,
+      reason: 'image',
+      amount: -model.credits,
+      metadata: { mediaId: id, prompt: prompt.slice(0, 160), modelId: model.id, modelName: model.name },
+    });
+    const dataUri = buildAiGeneratedImageSvg(prompt, {
+      accent: params.accent,
+      bg: params.bg,
+      modelName: model.name,
+      variation: Date.now() % 10_000,
+    });
+    const title = prompt.length > 48 ? `${prompt.slice(0, 48)}...` : prompt;
+    this.db
+      .prepare(
+        `INSERT INTO workspace_media (id, workspace_id, source, title, prompt, model_id, credits_spent, mime_type, data_uri, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, params.workspaceId, 'ai', title, prompt, model.id, model.credits, 'image/svg+xml', dataUri, now);
+
+    return {
+      item: {
+        id,
+        workspaceId: params.workspaceId,
+        source: 'ai',
+        title,
+        prompt,
+        modelId: model.id,
+        creditsSpent: model.credits,
+        mimeType: 'image/svg+xml',
+        url: `/api/media/${id}/file`,
+        createdAt: now,
+      },
+      balance: ledger.balanceAfter,
+      cost: model.credits,
     };
   }
 }

@@ -204,7 +204,29 @@ export const HELP_CATEGORIES: HelpCategory[] = [
     name: 'Working with media',
     description: 'Generate, upload, and reuse images, videos, and Unsplash architecture photography.',
     articles: [
-      { slug: 'three-ways-to-set-image', title: 'Three ways to set an image', summary: 'Paste an HTTPS/data URI, upload a local file, or pick from the Media Library.' , sections: [{ heading: 'Media sources', body: 'Use built-in Media Library assets (including 12 Unsplash architecture & interior photos), upload a local image file, or paste any https:// image URL.' }] },
+      {
+        slug: 'three-ways-to-set-image',
+        title: 'Three ways to set an image',
+        summary: 'Generate with AI, upload your own, or browse the Media library — one model used everywhere.',
+        sections: [
+          {
+            heading: 'Open the chooser',
+            body: 'Every image in your story — a standalone Image element, a carousel slide, or an image inside an AI section — uses the same chooser. Add an Image (from Basic elements) or click any image on the canvas, then choose Change image.',
+          },
+          {
+            heading: 'Generate with AI',
+            body: `Describe the picture you want (for example, "a barista pouring latte art, warm morning light, shallow depth of field") and generate it right in place. Standard GPT Image 2 costs ${CREDIT_COSTS.image} credits per image (with optional premium models shown with exact credit costs). Need another take? Update the description and generate again.`,
+          },
+          {
+            heading: 'Upload',
+            body: 'Click Upload image to select a file from your computer (Free · 0 credits). Uploaded files automatically appear in your workspace Media library.',
+          },
+          {
+            heading: 'Browse media library',
+            body: 'Click Media library to reuse anything you have uploaded or AI-generated across all your stories (Free), or pick from built-in Architecture, Interior, and Sample plates.',
+          },
+        ],
+      },
       { slug: 'ai-image-generation', title: 'AI image generation', summary: 'Costs 4 credits per generated image.', sections: [{ heading: 'Credit economics', body: `Generating new AI imagery costs ${CREDIT_COSTS.image} credits per slot. Using uploaded photos or URLs imported from links costs 0 image credits.` }] },
       { slug: 'ai-video-generation', title: 'AI video generation', summary: 'Hero scrub frames (20 credits) vs raw video fallback.', sections: [{ heading: 'Frame sequences', body: `Scroll video renders pre-extracted numbered frames (up to 350 frames) onto <canvas> via drawImage. Hero video generation costs ${CREDIT_COSTS.heroVideo} credits.` }] },
       { slug: 'media-library', title: 'The Media library', summary: 'Search, upload, copy URLs, and apply assets across sections.', sections: [{ heading: 'Workspace library', body: 'Open Media in the left sidebar or Story settings -> Media Library to filter Architecture, Interior, and Sample plates and apply them to any selected widget.' }] },

@@ -1323,7 +1323,20 @@ export const WIDGET_DEFINITIONS: WidgetDefinition[] = [
       body: propStr('Body', 'Structured paragraph copy', { maxLength: 1500 }),
       ctaLabel: propStr('CTA Label', 'Optional button label', { maxLength: 50 }),
       ctaUrl: propUri('CTA URL', 'Optional https URL'),
-      imageUrl: propUri('Image URL', 'Optional side image'),
+      imageUrl: propUri('Image URL', 'Optional side or standalone image'),
+      displayMode: {
+        type: 'string',
+        title: 'Display Mode',
+        description: 'Editorial note card or standalone Image element',
+        enum: ['editorial', 'image'],
+      },
+      altText: propStr('Alt Text', 'Image description for accessibility', { maxLength: 200 }),
+      imageLinkUrl: propUri('Link URL', 'Optional click-through URL for the image'),
+      imageLinkNewTab: {
+        type: 'boolean',
+        title: 'Open link in new tab',
+        description: 'Open click-through URL in a new browser tab',
+      },
     }),
   },
   {

@@ -330,13 +330,36 @@ export function detectColorFromPrompt(promptLower: string): string | undefined {
   return undefined;
 }
 
+export function isImagePartPath(partPath?: string | null): boolean {
+  if (!partPath) return false;
+  return (
+    partPath.endsWith('imageUrl') ||
+    partPath.endsWith('posterUrl') ||
+    partPath.endsWith('backgroundUrl') ||
+    partPath.endsWith('backgroundImageUrl')
+  );
+}
+
 /**
- * Infers the target partPath (e.g. 'heading', 'subheading', 'ctaLabel', '__root__')
+ * Infers the target partPath (e.g. 'heading', 'subheading', 'ctaLabel', 'imageUrl', '__root__')
  * from a natural-language chat prompt when no sub-part is explicitly selected.
  */
 export function inferTargetPartFromPrompt(instance: WidgetInstance, prompt: string): string | null {
   const lower = prompt.toLowerCase();
   const props = instance.props;
+  if (
+    instance.type === 'custom' &&
+    props.displayMode === 'image' &&
+    typeof props.imageUrl === 'string'
+  ) {
+    return 'imageUrl';
+  }
+  if (
+    /\b(image|photo|picture|illustration|generate image|swap image|barista|latte|sunset|mountain)\b/.test(lower) &&
+    typeof props.imageUrl === 'string'
+  ) {
+    return 'imageUrl';
+  }
   if (/\b(headline|heading|h1|h2|title)\b/.test(lower)) {
     if (typeof props.heading === 'string') return 'heading';
     if (typeof props.sentence === 'string') return 'sentence';

@@ -7,6 +7,11 @@ import type { ScenePlan } from '../../core/generation.ts';
 import { SchemaForm } from '../components/SchemaForm.tsx';
 import { UNSPLASH_ARCHITECTURE_PHOTOS } from '../../core/dummy-content.ts';
 import {
+  AI_IMAGE_MODELS,
+  DEFAULT_AI_IMAGE_MODEL_ID,
+  type WorkspaceMediaItem,
+} from '../../core/media.ts';
+import {
   applyCommittedChange,
   reorderSectionsRelative,
   stepRedoChange,
@@ -20,6 +25,7 @@ import {
   formatPartLabel,
   getParentPartPath,
   getPartValue,
+  isImagePartPath,
   moveArrayPart,
   parsePartPath,
   reorderArrayPartRelative,
@@ -43,13 +49,13 @@ type SampleItem = {
   content: string;
 };
 
-const BUILTIN_MEDIA = [
-  ...UNSPLASH_ARCHITECTURE_PHOTOS.map((p) => ({ label: p.title, url: p.url, preview: p.url })),
-  { label: 'Sample Plate 1', url: 'https://images.scrollcraft.local/sample-1.svg', preview: '/app-assets/samples/sample-1.svg' },
-  { label: 'Sample Plate 2', url: 'https://images.scrollcraft.local/sample-2.svg', preview: '/app-assets/samples/sample-2.svg' },
-  { label: 'Sample Plate 3', url: 'https://images.scrollcraft.local/sample-3.svg', preview: '/app-assets/samples/sample-3.svg' },
-  { label: 'Sample Plate 4', url: 'https://images.scrollcraft.local/sample-4.svg', preview: '/app-assets/samples/sample-4.svg' },
-  { label: 'Rocket Frame 01', url: 'https://cdn.scrollcraft.local/app-assets/widgets/rocket-v2/frames/0001.jpg', preview: '/app-assets/widgets/rocket-v2/frames/0001.jpg' },
+const BUILTIN_MEDIA: Array<{ label: string; category: 'architecture' | 'interior' | 'samples'; url: string; preview: string }> = [
+  ...UNSPLASH_ARCHITECTURE_PHOTOS.map((p) => ({ label: p.title, category: p.category, url: p.url, preview: p.url })),
+  { label: 'Sample Plate 1', category: 'samples', url: 'https://images.scrollcraft.local/sample-1.svg', preview: '/app-assets/samples/sample-1.svg' },
+  { label: 'Sample Plate 2', category: 'samples', url: 'https://images.scrollcraft.local/sample-2.svg', preview: '/app-assets/samples/sample-2.svg' },
+  { label: 'Sample Plate 3', category: 'samples', url: 'https://images.scrollcraft.local/sample-3.svg', preview: '/app-assets/samples/sample-3.svg' },
+  { label: 'Sample Plate 4', category: 'samples', url: 'https://images.scrollcraft.local/sample-4.svg', preview: '/app-assets/samples/sample-4.svg' },
+  { label: 'Rocket Frame 01', category: 'samples', url: 'https://cdn.scrollcraft.local/app-assets/widgets/rocket-v2/frames/0001.jpg', preview: '/app-assets/widgets/rocket-v2/frames/0001.jpg' },
 ];
 
 const PRIMARY_KINDS = [
@@ -268,6 +274,229 @@ function ColorControlRow({
   );
 }
 
+type ImageChooserPanelProps = {
+  currentUrl: string;
+  balance: number;
+  storyId: string;
+  accentColor: string;
+  bgColor: string;
+  onSetUrl: (nextUrl: string, metaLabel: string, detail?: string, kind?: ChangeMeta['kind']) => void;
+  onUploadedItem: (item: WorkspaceMediaItem, fileName: string) => void;
+  onGeneratedItem: (item: WorkspaceMediaItem, nextBalance: number, promptUsed: string, modelName: string) => void;
+  onOpenLibrary: () => void;
+  onError: (msg: string) => void;
+};
+
+function ImageChooserPanel({
+  currentUrl,
+  balance,
+  storyId,
+  accentColor,
+  bgColor,
+  onSetUrl,
+  onUploadedItem,
+  onGeneratedItem,
+  onOpenLibrary,
+  onError,
+}: ImageChooserPanelProps) {
+  const [chooserOpen, setChooserOpen] = useState(!currentUrl);
+  const [aiExpanded, setAiExpanded] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [modelId, setModelId] = useState(DEFAULT_AI_IMAGE_MODEL_ID);
+  const [busy, setBusy] = useState(false);
+  const [showUrlRow, setShowUrlRow] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const selectedModel = AI_IMAGE_MODELS.find((m) => m.id === modelId) ?? AI_IMAGE_MODELS[0];
+  const previewSrc = currentUrl.startsWith('https://images.scrollcraft.local/')
+    ? `/app-assets/samples/${currentUrl.slice('https://images.scrollcraft.local/'.length)}`
+    : currentUrl.startsWith('https://cdn.scrollcraft.local/app-assets/')
+      ? `/app-assets/${currentUrl.slice('https://cdn.scrollcraft.local/app-assets/'.length)}`
+      : currentUrl;
+
+  const handleUploadFile = async (file: File) => {
+    setBusy(true);
+    try {
+      const dataUri = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read selected image file'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.uploadMedia({
+        filename: file.name,
+        mimeType: file.type || 'image/png',
+        dataUri,
+      });
+      onUploadedItem(res.item, file.name);
+      setChooserOpen(false);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Image upload failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerate = async () => {
+    const clean = aiPrompt.trim();
+    if (!clean) return;
+    setBusy(true);
+    try {
+      const res = await api.generateMedia({
+        prompt: clean,
+        modelId,
+        storyId,
+        accent: accentColor,
+        bg: bgColor,
+      });
+      onGeneratedItem(res.item, res.balance, clean, selectedModel.name);
+      setChooserOpen(false);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'AI image generation failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'grid', gap: '0.5rem' }}>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = '';
+          if (f) void handleUploadFile(f);
+        }}
+      />
+
+      {/* Preview box or empty state */}
+      {previewSrc ? (
+        <div style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border)', background: 'var(--bg)' }}>
+          <img src={previewSrc} alt="Current image" style={{ width: '100%', height: 112, objectFit: 'cover', display: 'block' }} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.45rem', background: 'rgba(10,12,18,0.82)' }}>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => setChooserOpen(!chooserOpen)}>
+              {chooserOpen ? 'Hide options' : 'Change image'}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setShowUrlRow(!showUrlRow)} title="Paste or inspect URL">
+              URL
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            border: '1px dashed rgba(148,163,184,0.45)',
+            borderRadius: 8,
+            padding: '0.75rem',
+            textAlign: 'center',
+            display: 'grid',
+            gap: '0.4rem',
+            background: 'var(--bg)',
+          }}
+        >
+          <div className="muted" style={{ fontSize: '0.76rem' }}>No image yet</div>
+          <button type="button" className="btn btn-sm btn-primary" style={{ justifySelf: 'center' }} onClick={() => setChooserOpen(true)}>
+            Change image
+          </button>
+        </div>
+      )}
+
+      {/* Three ways to set an image: AI generate · Upload image · Media library */}
+      {(chooserOpen || !previewSrc) && (
+        <div style={{ display: 'grid', gap: '0.45rem', background: 'var(--bg)', padding: '0.5rem', borderRadius: 8, border: '1px solid var(--border)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.3rem' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${aiExpanded ? 'btn-primary' : ''}`}
+              disabled={busy}
+              title={`Generating a new image costs ${selectedModel.credits} credits. Your balance: ${balance} credits.`}
+              style={{ fontSize: '0.7rem', padding: '0.35rem 0.25rem', display: 'grid', gap: '0.1rem', justifyItems: 'center' }}
+              onClick={() => setAiExpanded(!aiExpanded)}
+            >
+              <span>AI generate</span>
+              <span style={{ fontSize: '0.62rem', opacity: 0.85 }}>{selectedModel.credits} cr</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              title="Use a file from your computer (Free · 0 credits)"
+              style={{ fontSize: '0.7rem', padding: '0.35rem 0.25rem', display: 'grid', gap: '0.1rem', justifyItems: 'center' }}
+              onClick={() => fileRef.current?.click()}
+            >
+              <span>Upload image</span>
+              <span style={{ fontSize: '0.62rem', opacity: 0.72 }}>Free</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              title="Reuse anything uploaded or generated across stories (Free · 0 credits)"
+              style={{ fontSize: '0.7rem', padding: '0.35rem 0.25rem', display: 'grid', gap: '0.1rem', justifyItems: 'center' }}
+              onClick={onOpenLibrary}
+            >
+              <span>Media library</span>
+              <span style={{ fontSize: '0.62rem', opacity: 0.72 }}>Reuse</span>
+            </button>
+          </div>
+
+          {aiExpanded && (
+            <div style={{ display: 'grid', gap: '0.4rem', paddingTop: '0.2rem', borderTop: '1px solid var(--border)' }}>
+              <div>
+                <label className="label" style={{ fontSize: '0.64rem', textTransform: 'uppercase' }}>
+                  Image model &middot; Credits per image
+                </label>
+                <select className="select" value={modelId} onChange={(e) => setModelId(e.target.value)} style={{ fontSize: '0.75rem' }}>
+                  {AI_IMAGE_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.credits} cr){m.badge ? ` · ${m.badge}` : ''} — {m.description}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <textarea
+                className="textarea"
+                rows={3}
+                placeholder="Describe the image you want AI to generate, e.g. a barista pouring latte art, warm morning light, shallow depth of field..."
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                <span className="muted" style={{ fontSize: '0.7rem' }}>
+                  {selectedModel.credits} credits &middot; you have {balance}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy || !aiPrompt.trim() || balance < selectedModel.credits}
+                  onClick={() => void handleGenerate()}
+                >
+                  {busy ? 'Generating...' : 'Generate'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showUrlRow && (
+        <div style={{ display: 'grid', gap: '0.25rem' }}>
+          <label className="label" style={{ fontSize: '0.68rem' }}>Direct Image URL</label>
+          <input
+            className="input"
+            value={currentUrl}
+            placeholder="https://... or /app-assets/..."
+            onChange={(e) => onSetUrl(e.target.value, 'Updated image URL', e.target.value.slice(0, 60), 'edit')}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -289,8 +518,12 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [openHistoryMenuId, setOpenHistoryMenuId] = useState<string | null>(null);
 
   // Original 2-pane left sidebar state
-  const [leftPanel, setLeftPanel] = useState<'sections' | 'add' | 'inspector' | 'chat' | 'styles' | 'header' | 'footer' | 'settings'>('sections');
+  const [leftPanel, setLeftPanel] = useState<'sections' | 'add' | 'inspector' | 'chat' | 'styles' | 'header' | 'footer' | 'settings' | 'media'>('sections');
   const [addSearch, setAddSearch] = useState('');
+  const [mediaDrawerSearch, setMediaDrawerSearch] = useState('');
+  const [mediaDrawerFilter, setMediaDrawerFilter] = useState<'all' | 'workspace' | 'architecture' | 'interior' | 'samples'>('all');
+  const [mediaLibraryTarget, setMediaLibraryTarget] = useState<{ label: string; returnPanel: 'inspector' | 'settings'; apply: (url: string, metaLabel: string) => void } | null>(null);
+  const [expandedItemImgPath, setExpandedItemImgPath] = useState<string | null>(null);
   const [dragSecId, setDragSecId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ idx: number; position: 'before' | 'after' } | null>(null);
   const [editorNotice, setEditorNotice] = useState<string | null>(null);
@@ -314,7 +547,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [publishSlug, setPublishSlug] = useState('');
   const [aiPromptText, setAiPromptText] = useState('');
   const [submissions, setSubmissions] = useState<Array<{ id: string; name: string; email: string; message: string; createdAt: string }>>([]);
-  const [uploadedMedia, setUploadedMedia] = useState<Array<{ label: string; url: string; preview: string }>>([]);
+  const [workspaceMedia, setWorkspaceMedia] = useState<WorkspaceMediaItem[]>([]);
 
   // Dashboard "What do you want to build?" composer state
   const [dashPrompt, setDashPrompt] = useState('');
@@ -340,6 +573,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     api.listStories().then((d) => setStories(d.stories));
     api.getTemplates().then((d) => setTemplates(d.templates.slice(0, 4))).catch(() => {});
     api.getSamples().then((d) => setSamples(d.samples)).catch(() => {});
+    api.listMedia().then((d) => setWorkspaceMedia(d.items)).catch(() => {});
 
     const pendingRaw = localStorage.getItem('scrollcraft_pending_brief');
     if (pendingRaw) {
@@ -932,6 +1166,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
   const getWidgetLabel = (sec?: Section): string => {
     if (!sec) return 'Section';
+    if (sec.widget.type === 'custom' && sec.widget.props.displayMode === 'image') return 'Image';
     return widgets.find((w) => w.type === sec.widget.type)?.name || sec.widget.type;
   };
 
@@ -959,7 +1194,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
       { label: `Added ${customLabel || def.name}`, kind: 'add', sectionId: newSec.id },
     );
     setSelectedSecId(newSec.id);
-    setSelectedSubPart(null);
+    setSelectedSubPart(customProps?.displayMode === 'image' ? 'imageUrl' : null);
     setLeftPanel('inspector');
     setEditorNotice(
       `Placed ${customLabel || def.name} in a new section below (one widget per section${targetSec?.layout ? ', matching background' : ''}).`,
@@ -1222,7 +1457,78 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const selectedSec = selectedIdx >= 0 ? page.sections[selectedIdx] : undefined;
   const selectedDef = selectedSec ? widgets.find((w) => w.type === selectedSec.widget.type) : undefined;
   const contrast = checkTokenContrast(page.design);
-  const allMedia = [...BUILTIN_MEDIA, ...uploadedMedia];
+  const allMedia = [
+    ...workspaceMedia.map((m) => ({
+      id: m.id,
+      label: m.title,
+      category: 'workspace' as const,
+      source: m.source,
+      url: m.url,
+      preview: m.url,
+    })),
+    ...BUILTIN_MEDIA.map((b, idx) => ({
+      id: `builtin-${idx}`,
+      label: b.label,
+      category: b.category,
+      source: 'library' as const,
+      url: b.url,
+      preview: b.preview,
+    })),
+  ];
+
+  const handleUploadedAsset = (
+    item: WorkspaceMediaItem,
+    fileName: string,
+    applyFn: (url: string, label: string, detail?: string, kind?: ChangeMeta['kind']) => void,
+  ) => {
+    setWorkspaceMedia((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
+    applyFn(item.url, 'Uploaded image', fileName, 'edit');
+  };
+
+  const handleGeneratedAsset = (
+    item: WorkspaceMediaItem,
+    nextBalance: number,
+    promptUsed: string,
+    modelName: string,
+    applyFn: (url: string, label: string, detail?: string, kind?: ChangeMeta['kind']) => void,
+  ) => {
+    setWorkspaceMedia((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
+    onBalanceChange(nextBalance);
+    applyFn(item.url, `Generated image with AI (${modelName})`, promptUsed.slice(0, 70), 'ai');
+  };
+
+  const renderImageChooser = (
+    currentUrl: string,
+    targetLabel: string,
+    applyUrlFn: (url: string, metaLabel: string, detail?: string, kind?: ChangeMeta['kind']) => void,
+    libraryActionLabel = 'Applied image from Media library',
+    libraryKind: ChangeMeta['kind'] = 'edit',
+  ) => {
+    if (!story || !page) return null;
+    return (
+      <ImageChooserPanel
+        currentUrl={currentUrl}
+        balance={balance}
+        storyId={story.id}
+        accentColor={page.design.accentColor}
+        bgColor={page.design.backgroundColor}
+        onSetUrl={applyUrlFn}
+        onUploadedItem={(item, fileName) => handleUploadedAsset(item, fileName, applyUrlFn)}
+        onGeneratedItem={(item, nextBalance, promptUsed, modelName) =>
+          handleGeneratedAsset(item, nextBalance, promptUsed, modelName, applyUrlFn)
+        }
+        onOpenLibrary={() => {
+          setMediaLibraryTarget({
+            label: targetLabel,
+            returnPanel: 'inspector',
+            apply: (url: string, metaLabel: string) => applyUrlFn(url, libraryActionLabel, metaLabel, libraryKind),
+          });
+          setLeftPanel('media');
+        }}
+        onError={(msg) => setErrorMsg(msg)}
+      />
+    );
+  };
 
   const downloadFile = (filename: string, content: string, mime: string) => {
     const blob = new Blob([content], { type: mime });
@@ -1271,7 +1577,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart', partPath: '' }, '*');
               }}
             >
-              {selectedDef.name}
+              {getWidgetLabel(selectedSec)}
             </button>
             {selectedSubPart && parentItemPath && (
               <>
@@ -1300,8 +1606,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
           <button
             className="btn btn-sm"
             style={{ padding: '0.12rem 0.42rem', fontSize: '0.7rem' }}
-            title={`How to use ${selectedDef.name}`}
-            onClick={() => window.open(`/help/elements/${selectedSec.widget.type}`, '_blank')}
+            title={`How to use ${getWidgetLabel(selectedSec)}`}
+            onClick={() => window.open(selectedSec.widget.type === 'custom' && selectedSec.widget.props.displayMode === 'image' ? '/help/working-with-media/three-ways-to-set-image' : `/help/elements/${selectedSec.widget.type}`, '_blank')}
           >
             ?
           </button>
@@ -1536,9 +1842,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
       });
       onBalanceChange(res.balance);
       setStory(res.story);
+      if (res.generatedItem) {
+        const gen = res.generatedItem;
+        setWorkspaceMedia((prev) => [gen, ...prev.filter((x) => x.id !== gen.id)]);
+      }
       const changedLabel = res.modifiedPartPath ? formatPartLabel(res.modifiedPartPath) : targetName;
       commitPage(res.story.page, {
-        label: `AI updated ${changedLabel}`,
+        label: res.generatedItem ? `Generated ${changedLabel} with AI` : `AI updated ${changedLabel}`,
         detail: promptText.slice(0, 70),
         kind: 'ai',
         sectionId: selectedSec.id,
@@ -1549,6 +1859,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
       setAiPromptText('');
     };
 
+    const isImgTarget = isImagePartPath(selectedSubPart) || (selectedSec.widget.type === 'custom' && selectedSec.widget.props.displayMode === 'image');
+
     return (
       <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
         <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
@@ -1557,7 +1869,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         <div style={{ display: 'flex', gap: '0.35rem' }}>
           <input
             className="input"
-            placeholder="Make this headline navy or #1C69D4..."
+            placeholder={isImgTarget ? 'e.g. barista pouring latte art, warm morning light...' : 'Make this headline navy or #1C69D4...'}
             value={aiPromptText}
             onChange={(e) => setAiPromptText(e.target.value)}
           />
@@ -1948,15 +2260,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     );
   };
 
-  const renderPartCustomizePanel = () => {
-    if (!selectedSec || !selectedDef || !selectedSubPart) return null;
-    const partValue = getPartValue(selectedSec.widget.props, selectedSubPart);
-    const curStyle = selectedSec.widget.partStyles?.[selectedSubPart] ?? {};
-    const parsed = parsePartPath(selectedSubPart);
-    const isImageKey =
-      selectedSubPart.endsWith('imageUrl') ||
-      selectedSubPart.endsWith('posterUrl') ||
-      selectedSubPart.endsWith('backgroundUrl');
+  const renderPartCustomizePanel = (partPathOverride?: string) => {
+    const activePartPath = partPathOverride || selectedSubPart;
+    if (!selectedSec || !selectedDef || !activePartPath) return null;
+    const partValue = getPartValue(selectedSec.widget.props, activePartPath);
+    const curStyle = selectedSec.widget.partStyles?.[activePartPath] ?? {};
+    const parsed = parsePartPath(activePartPath);
+    const isImageKey = isImagePartPath(activePartPath);
     const objItem = partValue && typeof partValue === 'object' && !Array.isArray(partValue) ? (partValue as Record<string, unknown>) : null;
 
     const applyListWrap = (prefixMode: 'bullet' | 'number') => {
@@ -1972,7 +2282,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         .map((line, i) => (prefixMode === 'bullet' ? `• ${line.replace(/^•\s*/, '')}` : `${i + 1}. ${line.replace(/^\d+\.\s*/, '')}`))
         .join('\n');
       const nextVal = el && start < end ? `${before}${formatted}${after}` : formatted;
-      updateSectionPartText(selectedSec.id, selectedSubPart, nextVal);
+      updateSectionPartText(selectedSec.id, activePartPath, nextVal);
     };
 
     return (
@@ -1987,21 +2297,21 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   className={`btn btn-sm ${curStyle.fontWeight === '700' || curStyle.fontWeight === '800' ? 'btn-primary' : ''}`}
                   style={{ padding: '0.15rem 0.42rem', fontSize: '0.7rem', fontWeight: 800 }}
                   title="Toggle Bold"
-                  onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, { fontWeight: curStyle.fontWeight === '700' || curStyle.fontWeight === '800' ? '400' : '700' }, 'fontWeight')}
+                  onClick={() => updatePartStyle(selectedSec.id, activePartPath, { fontWeight: curStyle.fontWeight === '700' || curStyle.fontWeight === '800' ? '400' : '700' }, 'fontWeight')}
                 >B</button>
                 <button
                   type="button"
                   className={`btn btn-sm ${curStyle.fontStyle === 'italic' ? 'btn-primary' : ''}`}
                   style={{ padding: '0.15rem 0.45rem', fontSize: '0.7rem', fontStyle: 'italic' }}
                   title="Toggle Italic"
-                  onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, { fontStyle: curStyle.fontStyle === 'italic' ? 'normal' : 'italic' }, 'fontStyle')}
+                  onClick={() => updatePartStyle(selectedSec.id, activePartPath, { fontStyle: curStyle.fontStyle === 'italic' ? 'normal' : 'italic' }, 'fontStyle')}
                 >I</button>
                 <button
                   type="button"
                   className={`btn btn-sm ${curStyle.textDecoration === 'underline' ? 'btn-primary' : ''}`}
                   style={{ padding: '0.15rem 0.42rem', fontSize: '0.7rem', textDecoration: 'underline' }}
                   title="Toggle Underline"
-                  onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, { textDecoration: curStyle.textDecoration === 'underline' ? 'none' : 'underline' }, 'textDecoration')}
+                  onClick={() => updatePartStyle(selectedSec.id, activePartPath, { textDecoration: curStyle.textDecoration === 'underline' ? 'none' : 'underline' }, 'textDecoration')}
                 >U</button>
                 <button
                   type="button"
@@ -2024,11 +2334,11 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   disabled={balance < CREDIT_COSTS.aiRewrite}
                   title={`Rewrite this part with AI (${CREDIT_COSTS.aiRewrite} cr)`}
                   onClick={async () => {
-                    const res = await api.aiAction(story.id, selectedSec.id, 'rewrite', { partPath: selectedSubPart });
+                    const res = await api.aiAction(story.id, selectedSec.id, 'rewrite', { partPath: activePartPath });
                     onBalanceChange(res.balance);
                     setStory(res.story);
                     commitPage(res.story.page, {
-                      label: `AI rewrite: ${formatPartLabel(selectedSubPart)}`,
+                      label: `AI rewrite: ${formatPartLabel(activePartPath)}`,
                       kind: 'ai',
                       sectionId: selectedSec.id,
                     });
@@ -2042,40 +2352,85 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 className="textarea"
                 rows={partValue.length > 75 ? 4 : 2}
                 value={partValue}
-                onChange={(e) => updateSectionPartText(selectedSec.id, selectedSubPart, e.target.value)}
+                onChange={(e) => updateSectionPartText(selectedSec.id, activePartPath, e.target.value)}
               />
               <span className="muted" style={{ fontSize: '0.7rem' }}>Edits update the canvas live. Double-click text on canvas to edit inline.</span>
             </div>
           </details>
         )}
 
-        {isImageKey && typeof partValue === 'string' && (
-          <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
-            <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Image Source</summary>
-            <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
-              <input
-                className="input"
-                value={partValue}
-                placeholder="https://..."
-                onChange={(e) => updateSectionPartText(selectedSec.id, selectedSubPart, e.target.value)}
-              />
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.35rem' }}>
-                {allMedia.slice(0, 6).map((m, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ padding: 2, overflow: 'hidden', borderRadius: 6 }}
-                    title={`Use ${m.label}`}
-                    onClick={() => updateSectionPartText(selectedSec.id, selectedSubPart, m.url)}
-                  >
-                    <img src={m.preview} alt={m.label} style={{ width: '100%', height: 40, objectFit: 'cover', display: 'block', borderRadius: 4 }} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </details>
-        )}
+        {isImageKey && (typeof partValue === 'string' || partValue === undefined) && (() => {
+          const applyPartImage = (nextUrl: string, metaLabel: string, detail?: string, kind: ChangeMeta['kind'] = 'edit') => {
+            const nextProps = setPartValue(selectedSec.widget.props, activePartPath, nextUrl);
+            if (!nextProps) return;
+            commitPage(
+              { ...page, sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s)) },
+              { label: metaLabel, detail, kind, sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:part:${activePartPath}:image` },
+            );
+          };
+          const isStandalone = selectedSec.widget.type === 'custom' && selectedSec.widget.props.displayMode === 'image';
+          return (
+            <>
+              <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>IMAGE</span>
+                  <a href="/help/working-with-media/three-ways-to-set-image" target="_blank" rel="noreferrer" className="muted" style={{ fontSize: '0.7rem' }} onClick={(e) => e.stopPropagation()} title="Three ways to set an image guide">?</a>
+                </summary>
+                <div style={{ marginTop: '0.5rem' }}>
+                  {renderImageChooser(
+                    typeof partValue === 'string' ? partValue : '',
+                    formatPartLabel(activePartPath),
+                    applyPartImage,
+                  )}
+                </div>
+              </details>
+
+              {isStandalone && (
+                <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                  <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>LINK &amp; ALT TEXT</summary>
+                  <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+                    <div>
+                      <label className="label">URL</label>
+                      <input
+                        className="input"
+                        placeholder="https://example.com"
+                        value={String(selectedSec.widget.props.imageLinkUrl || '')}
+                        onChange={(e) => updateSectionPartText(selectedSec.id, 'imageLinkUrl', e.target.value)}
+                      />
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.76rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedSec.widget.props.imageLinkNewTab)}
+                        onChange={(e) => {
+                          const nextProps = setPartValue(selectedSec.widget.props, 'imageLinkNewTab', e.target.checked);
+                          if (!nextProps) return;
+                          commitPage(
+                            { ...page, sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s)) },
+                            { label: 'Updated image link target', kind: 'edit', sectionId: selectedSec.id },
+                          );
+                        }}
+                      />
+                      Open in new tab
+                    </label>
+                    <div className="muted" style={{ fontSize: '0.7rem' }}>
+                      The published image becomes a link &mdash; clear the URL to remove it.
+                    </div>
+                    <div>
+                      <label className="label">Alt text</label>
+                      <input
+                        className="input"
+                        placeholder="Describe image for accessibility"
+                        value={String(selectedSec.widget.props.altText || '')}
+                        onChange={(e) => updateSectionPartText(selectedSec.id, 'altText', e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </details>
+              )}
+            </>
+          );
+        })()}
 
         {objItem && parsed?.kind === 'item' && (
           <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
@@ -2085,24 +2440,45 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 .filter(([, val]) => typeof val === 'string')
                 .map(([fk, fv]) => {
                   const childPath = `${parsed.arrayKey}[${parsed.index}].${fk}`;
-                  const isImgField = fk.toLowerCase().includes('image');
+                  const isImgField = isImagePartPath(fk);
+                  const applyItemImg = (nextUrl: string, metaLabel: string, detail?: string, kind: ChangeMeta['kind'] = 'edit') => {
+                    const nextProps = setPartValue(selectedSec.widget.props, childPath, nextUrl);
+                    if (!nextProps) return;
+                    commitPage(
+                      { ...page, sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s)) },
+                      { label: metaLabel, detail, kind, sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:part:${childPath}:image` },
+                    );
+                  };
                   return (
                     <div key={fk} style={{ display: 'grid', gap: '0.2rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <label className="label" style={{ margin: 0 }}>{fk}</label>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ padding: '0.08rem 0.35rem', fontSize: '0.66rem' }}
-                          onClick={() => {
-                            setSelectedSubPart(childPath);
-                            iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: selectedSec.id, partPath: childPath }, '*');
-                          }}
-                        >
-                          Focus part
-                        </button>
+                        {isImgField ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            style={{ padding: '0.08rem 0.4rem', fontSize: '0.66rem' }}
+                            onClick={() => setExpandedItemImgPath(expandedItemImgPath === childPath ? null : childPath)}
+                          >
+                            {expandedItemImgPath === childPath ? 'Hide chooser' : 'Change image'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '0.08rem 0.35rem', fontSize: '0.66rem' }}
+                            onClick={() => {
+                              setSelectedSubPart(childPath);
+                              iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: selectedSec.id, partPath: childPath }, '*');
+                            }}
+                          >
+                            Focus part
+                          </button>
+                        )}
                       </div>
-                      {String(fv).length > 75 && !isImgField ? (
+                      {isImgField && expandedItemImgPath === childPath ? (
+                        renderImageChooser(String(fv), formatPartLabel(childPath), applyItemImg)
+                      ) : String(fv).length > 75 && !isImgField ? (
                         <textarea
                           className="textarea"
                           rows={2}
@@ -2123,7 +2499,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
           </details>
         )}
 
-        {renderUniversalStyleSections(selectedSubPart)}
+        {renderUniversalStyleSections(activePartPath)}
       </div>
     );
   };
@@ -2346,12 +2722,12 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
               {/* PANEL 0: ADD ELEMENT PALETTE (Basic + Widgets, live themed previews, drag-to-place & ? guides) */}
               {leftPanel === 'add' && (() => {
                 const q = addSearch.trim().toLowerCase();
-                const BASIC_ITEMS: Array<{ label: string; type: WidgetType; helpSlug: string; props: Record<string, unknown> }> = [
+                const BASIC_ITEMS: Array<{ label: string; type: WidgetType; helpSlug: string; helpPath?: string; props: Record<string, unknown> }> = [
                   { label: 'Heading', type: 'focus-text', helpSlug: 'focus-text', props: { kicker: 'Section Heading', sentence: 'Lead with one crisp visual thesis.' } },
                   { label: 'Paragraph', type: 'book-page', helpSlug: 'book-page', props: { heading: 'Narrative Passage', byline: 'Section copy', paragraphs: ['Write clear editorial paragraphs that reveal smoothly as readers scroll.', 'Keep one clear idea per section for maximum retention.'] } },
-                  { label: 'Image', type: 'stacking-images', helpSlug: 'stacking-images', props: { heading: 'Feature Photography' } },
+                  { label: 'Image', type: 'custom', helpSlug: 'custom', helpPath: '/help/working-with-media/three-ways-to-set-image', props: { displayMode: 'image', heading: 'Image', body: 'Standalone image element', ctaLabel: '', ctaUrl: '', imageUrl: '' } },
                   { label: 'Video', type: 'video-background', helpSlug: 'video-background', props: { heading: 'Ambient Video Section' } },
-                  { label: 'Button', type: 'custom', helpSlug: 'custom', props: { heading: 'Ready to explore?', body: 'Follow up with a clear call to action.', ctaLabel: 'Learn more', ctaUrl: 'https://example.com' } },
+                  { label: 'Button', type: 'custom', helpSlug: 'custom', props: { displayMode: 'editorial', heading: 'Ready to explore?', body: 'Follow up with a clear call to action.', ctaLabel: 'Learn more', ctaUrl: 'https://example.com' } },
                 ];
                 const filteredBasic = BASIC_ITEMS.filter((b) => !q || b.label.toLowerCase().includes(q));
                 const filteredWidgets = widgets.filter((w) => !q || w.name.toLowerCase().includes(q) || w.group.toLowerCase().includes(q));
@@ -2383,6 +2759,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                               onDragStart={(e) => {
                                 e.dataTransfer.setData('application/x-scrollcraft-widget', b.type);
                                 e.dataTransfer.setData('application/x-scrollcraft-label', b.label);
+                                e.dataTransfer.setData('application/x-scrollcraft-props', JSON.stringify(b.props));
                               }}
                               onClick={() => insertWidgetAt(b.type, insertAfterIndex, b.props, b.label)}
                               style={{
@@ -2405,7 +2782,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                                   title={`Open ${b.label} guide`}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    window.open(`/help/elements/${b.helpSlug}`, '_blank');
+                                    window.open(b.helpPath || `/help/elements/${b.helpSlug}`, '_blank');
                                   }}
                                 >
                                   ?
@@ -2515,13 +2892,15 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           }
                           const droppedType = e.dataTransfer.getData('application/x-scrollcraft-widget') as WidgetType;
                           const droppedLabel = e.dataTransfer.getData('application/x-scrollcraft-label');
+                          const rawProps = e.dataTransfer.getData('application/x-scrollcraft-props');
+                          const droppedProps = rawProps ? (JSON.parse(rawProps) as Record<string, unknown>) : undefined;
                           if (droppedType) {
-                            insertWidgetAt(droppedType, position === 'before' ? idx - 1 : idx, undefined, droppedLabel);
+                            insertWidgetAt(droppedType, position === 'before' ? idx - 1 : idx, droppedProps, droppedLabel);
                           }
                         }}
                         onClick={() => {
                           setSelectedSecId(sec.id);
-                          setSelectedSubPart(null);
+                          setSelectedSubPart(sec.widget.type === 'custom' && sec.widget.props.displayMode === 'image' ? 'imageUrl' : null);
                           setLeftPanel('inspector');
                         }}
                         style={{
@@ -2536,14 +2915,14 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.3rem' }}>
-                          <strong style={{ fontSize: '0.82rem' }}>{idx + 1}. {def?.name || sec.widget.type}</strong>
+                          <strong style={{ fontSize: '0.82rem' }}>{idx + 1}. {getWidgetLabel(sec)}</strong>
                           <span className="pill" style={{ fontSize: '0.65rem' }}>{def?.editorOnly ? 'Editor-only' : def?.group}</span>
                         </div>
                         <div className="muted" style={{ fontSize: '0.74rem', marginTop: '0.2rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {String(sec.widget.props.heading || sec.widget.props.sentence || sec.widget.props.productTitle || sec.id)}
                         </div>
                         <div style={{ display: 'flex', gap: '0.25rem', marginTop: '0.5rem', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
-                          <button className="btn btn-sm" onClick={() => { setSelectedSecId(sec.id); setSelectedSubPart(null); setLeftPanel('inspector'); }}>Edit</button>
+                          <button className="btn btn-sm" onClick={() => { setSelectedSecId(sec.id); setSelectedSubPart(sec.widget.type === 'custom' && sec.widget.props.displayMode === 'image' ? 'imageUrl' : null); setLeftPanel('inspector'); }}>Edit</button>
                           <button
                             className="btn btn-sm"
                             disabled={idx === 0}
@@ -2672,22 +3051,24 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                               />
                             </div>
                           )}
-                          {selectedSec.layout?.backgroundMode === 'image' && (
-                            <input
-                              className="input"
-                              placeholder="https://images.unsplash.com/..."
-                              value={selectedSec.layout.backgroundImageUrl || ''}
-                              onChange={(e) =>
-                                commitPage(
-                                  {
-                                    ...page,
-                                    sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundImageUrl: e.target.value } } : s)),
-                                  },
-                                  { label: `Updated ${selectedDef.name} background image`, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:bgImg` },
-                                )
-                              }
-                            />
-                          )}
+                          {selectedSec.layout?.backgroundMode === 'image' && (() => {
+                            const applyBgImage = (nextUrl: string, metaLabel: string, detail?: string, kind: ChangeMeta['kind'] = 'style') => {
+                              commitPage(
+                                {
+                                  ...page,
+                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundImageUrl: nextUrl } } : s)),
+                                },
+                                { label: metaLabel, detail, kind, sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:bgImg` },
+                              );
+                            };
+                            return renderImageChooser(
+                              selectedSec.layout.backgroundImageUrl || '',
+                              `${getWidgetLabel(selectedSec)} Background`,
+                              applyBgImage,
+                              'Applied background image from Media library',
+                              'style',
+                            );
+                          })()}
                         </div>
                       </details>
 
@@ -2815,11 +3196,37 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                         </div>
                       </details>
                     </div>
-                  ) : selectedSubPart ? (
-                    renderPartCustomizePanel()
+                  ) : selectedSubPart || (selectedSec.widget.type === 'custom' && selectedSec.widget.props.displayMode === 'image') ? (
+                    renderPartCustomizePanel(selectedSubPart || 'imageUrl')
                   ) : (
                     <>
                       {renderImagesListCard()}
+                      {(['imageUrl', 'posterUrl', 'backgroundUrl'] as const).map((imgPropKey) => {
+                        if (!(imgPropKey in selectedDef.schema.properties)) return null;
+                        const curImgVal = typeof selectedSec.widget.props[imgPropKey] === 'string' ? String(selectedSec.widget.props[imgPropKey]) : '';
+                        const applySingleImg = (nextUrl: string, metaLabel: string, detail?: string, kind: ChangeMeta['kind'] = 'edit') => {
+                          const nextProps = setPartValue(selectedSec.widget.props, imgPropKey, nextUrl);
+                          if (!nextProps) return;
+                          commitPage(
+                            { ...page, sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s)) },
+                            { label: metaLabel, detail, kind, sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:prop:${imgPropKey}:image` },
+                          );
+                        };
+                        return (
+                          <details key={imgPropKey} style={{ background: 'var(--surface)', padding: '0.6rem 0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                            <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>
+                              {formatPartLabel(imgPropKey)} (Change image)
+                            </summary>
+                            <div style={{ marginTop: '0.5rem' }}>
+                              {renderImageChooser(
+                                curImgVal,
+                                `${getWidgetLabel(selectedSec)} · ${formatPartLabel(imgPropKey)}`,
+                                applySingleImg,
+                              )}
+                            </div>
+                          </details>
+                        );
+                      })}
 
                       {/* Section-level Theme Override */}
                       <details style={{ background: 'var(--surface)', padding: '0.6rem 0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
@@ -3240,18 +3647,24 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                         accept="image/*"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
+                          e.currentTarget.value = '';
                           if (!file) return;
                           const reader = new FileReader();
-                          reader.onload = () => {
-                            const uri = String(reader.result || '');
-                            setUploadedMedia((prev) => [{ label: file.name, url: uri, preview: uri }, ...prev]);
+                          reader.onload = async () => {
+                            try {
+                              const uri = String(reader.result || '');
+                              const res = await api.uploadMedia({ filename: file.name, mimeType: file.type || 'image/png', dataUri: uri });
+                              setWorkspaceMedia(res.items);
+                            } catch (err) {
+                              setErrorMsg(err instanceof Error ? err.message : 'Upload failed');
+                            }
                           };
                           reader.readAsDataURL(file);
                         }}
                       />
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
                         {allMedia.slice(0, 8).map((m, idx) => (
-                          <div key={idx} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, padding: '0.35rem', display: 'grid', gap: '0.25rem' }}>
+                          <div key={m.id || idx} style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 8, padding: '0.35rem', display: 'grid', gap: '0.25rem' }}>
                             <img src={m.preview} alt={m.label} style={{ width: '100%', height: 54, objectFit: 'cover', borderRadius: 5 }} />
                             <button
                               className="btn btn-sm"
@@ -3259,8 +3672,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                               onClick={() => {
                                 if (!selectedSec) return;
                                 const p = { ...selectedSec.widget.props };
-                                if ('posterUrl' in p) p.posterUrl = m.url;
-                                else if ('imageUrl' in p) p.imageUrl = m.url;
+                                if ('imageUrl' in p) p.imageUrl = m.url;
+                                else if ('posterUrl' in p) p.posterUrl = m.url;
                                 else if ('backgroundUrl' in p) p.backgroundUrl = m.url;
                                 const nextSecs = page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: p } } : s));
                                 commitPage({ ...page, sections: nextSecs }, { label: `Applied media to ${getWidgetLabel(selectedSec)}`, detail: m.label, kind: 'style', sectionId: selectedSec.id });
@@ -3308,6 +3721,131 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   </details>
                 </div>
               )}
+
+              {/* PANEL 8: MEDIA LIBRARY (IMAGES) DRAWER */}
+              {leftPanel === 'media' && (() => {
+                const mq = mediaDrawerSearch.trim().toLowerCase();
+                const filtered = allMedia.filter((m) => {
+                  if (mediaDrawerFilter !== 'all' && m.category !== mediaDrawerFilter) return false;
+                  if (mq && !m.label.toLowerCase().includes(mq)) return false;
+                  return true;
+                });
+                const closeDrawer = () => setLeftPanel(mediaLibraryTarget?.returnPanel || 'inspector');
+                return (
+                  <div style={{ display: 'grid', gap: '0.7rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                      <div>
+                        <strong style={{ fontSize: '0.88rem' }}>Media library</strong>
+                        <div className="muted" style={{ fontSize: '0.68rem', textTransform: 'uppercase' }}>
+                          Images {mediaLibraryTarget ? `· For ${mediaLibraryTarget.label}` : ''}
+                        </div>
+                      </div>
+                      <button type="button" className="btn btn-sm" onClick={closeDrawer} title="Close Media library">&times;</button>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                      <input
+                        className="input"
+                        placeholder="Search images..."
+                        value={mediaDrawerSearch}
+                        onChange={(e) => setMediaDrawerSearch(e.target.value)}
+                      />
+                      <label className="btn btn-sm btn-primary" style={{ cursor: 'pointer', flexShrink: 0 }} title="Upload to workspace library">
+                        Upload
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.currentTarget.value = '';
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = async () => {
+                              try {
+                                const res = await api.uploadMedia({
+                                  filename: file.name,
+                                  mimeType: file.type || 'image/png',
+                                  dataUri: String(reader.result || ''),
+                                });
+                                setWorkspaceMedia(res.items);
+                                if (mediaLibraryTarget) {
+                                  mediaLibraryTarget.apply(res.item.url, file.name);
+                                  closeDrawer();
+                                }
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : 'Upload failed');
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                      {([
+                        ['all', 'All'],
+                        ['workspace', `My library (${workspaceMedia.length})`],
+                        ['architecture', 'Architecture'],
+                        ['interior', 'Interior'],
+                        ['samples', 'Samples'],
+                      ] as const).map(([key, lbl]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`btn btn-sm ${mediaDrawerFilter === key ? 'btn-primary' : ''}`}
+                          style={{ fontSize: '0.68rem', padding: '0.16rem 0.42rem' }}
+                          onClick={() => setMediaDrawerFilter(key)}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+
+                    {filtered.length === 0 ? (
+                      <div className="muted" style={{ fontSize: '0.76rem', padding: '1rem', textAlign: 'center', background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                        No images match yet. Upload or AI-generate an image and it will appear here across all stories.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                        {filtered.map((m, idx) => (
+                          <button
+                            key={m.id || idx}
+                            type="button"
+                            onClick={() => {
+                              if (mediaLibraryTarget) {
+                                mediaLibraryTarget.apply(m.url, m.label);
+                                closeDrawer();
+                              }
+                            }}
+                            style={{
+                              textAlign: 'left',
+                              padding: '0.3rem',
+                              borderRadius: 8,
+                              border: '1px solid var(--border)',
+                              background: 'var(--surface)',
+                              color: 'var(--text)',
+                              cursor: 'pointer',
+                              display: 'grid',
+                              gap: '0.25rem',
+                            }}
+                            title={`Use ${m.label} (Free)`}
+                          >
+                            <img src={m.preview} alt={m.label} style={{ width: '100%', height: 68, objectFit: 'cover', borderRadius: 5, display: 'block' }} />
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.2rem' }}>
+                              <span style={{ fontSize: '0.68rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.label}</span>
+                              {m.source !== 'library' && (
+                                <span className="pill" style={{ fontSize: '0.58rem', padding: '0.02rem 0.25rem' }}>{m.source === 'ai' ? 'AI' : 'Up'}</span>
+                              )}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Bottom 4-Button Rail (100% matched to app.scrollytelling.ai) */}
@@ -3328,7 +3866,9 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             e.preventDefault();
             const droppedType = e.dataTransfer.getData('application/x-scrollcraft-widget') as WidgetType;
             const droppedLabel = e.dataTransfer.getData('application/x-scrollcraft-label');
-            if (droppedType) insertWidgetAt(droppedType, null, undefined, droppedLabel);
+            const rawProps = e.dataTransfer.getData('application/x-scrollcraft-props');
+            const droppedProps = rawProps ? (JSON.parse(rawProps) as Record<string, unknown>) : undefined;
+            if (droppedType) insertWidgetAt(droppedType, null, droppedProps, droppedLabel);
           }}
         >
           <div
