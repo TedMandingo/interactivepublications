@@ -46,7 +46,7 @@ export function App() {
   const handleUseTemplate = async (templateId: string) => {
     if (!isAuthed) {
       localStorage.setItem('scrollcraft_pending_template', templateId);
-      navigate('/login');
+      navigate('/auth/login');
       return;
     }
     const res = await api.createStory({ templateId });
@@ -56,7 +56,7 @@ export function App() {
   const handleTryWcfgInEditor = async (wcfg: string) => {
     if (!isAuthed) {
       localStorage.setItem('scrollcraft_pending_wcfg', wcfg);
-      navigate('/login');
+      navigate('/auth/login');
       return;
     }
     const res = await api.createStory({ wcfg });
@@ -83,10 +83,10 @@ export function App() {
   };
 
   const isAuthRoute = route === '/login' || route === '/auth/login' || route === '/auth/register';
-  const isEditorRoute = route.startsWith('/editor/') || route === '/app' || route === '/settings';
-  const showAuthWall = isAuthRoute || (isEditorRoute && !isAuthed);
+  const isEditorCanvasRoute = route.startsWith('/editor/');
+  const isProtectedRoute = isEditorCanvasRoute || route === '/app' || route === '/settings';
 
-  if (showAuthWall) {
+  if (isAuthRoute || (isProtectedRoute && !isAuthed)) {
     return (
       <LoginWall
         initialMode={route === '/auth/register' ? 'register' : 'login'}
@@ -96,23 +96,67 @@ export function App() {
     );
   }
 
+  // Dedicated full-bleed Editor Canvas
+  if (isEditorCanvasRoute) {
+    return (
+      <EditorPage
+        storyId={route.slice('/editor/'.length)}
+        navigate={navigate}
+        balance={balance}
+        onBalanceChange={setBalance}
+      />
+    );
+  }
+
   return (
-    <div>
-      <header className="topbar">
-        <div className="brand" onClick={() => navigate('/')}>
-          <span className="brand-dot" />
-          <span>ScrollCraft</span>
+    <div className="app-layout">
+      {/* Left Sidebar Menu (like original app.scrollytelling.ai) */}
+      <aside className="app-sidebar">
+        <div>
+          <div className="brand" onClick={() => navigate('/')}>
+            <span className="brand-dot" />
+            <span>scrollcraft</span>
+          </div>
+
+          <button
+            className="btn btn-primary"
+            style={{ width: '100%', marginTop: '0.9rem', justifyContent: 'flex-start' }}
+            onClick={() => navigate(isAuthed ? '/app' : '/auth/login')}
+          >
+            <span>+</span>
+            <span>{isAuthed ? 'New Story' : 'Try ScrollCraft'}</span>
+          </button>
+
+          <nav className="side-nav" aria-label="Primary navigation">
+            <button className={`nav-btn ${route === '/' ? 'active' : ''}`} onClick={() => navigate('/')}>
+              <span>Home</span>
+            </button>
+            <button className={`nav-btn ${route === '/app' ? 'active' : ''}`} onClick={() => navigate('/app')}>
+              <span>Your Stories</span>
+            </button>
+            <button className={`nav-btn ${route === '/templates' ? 'active' : ''}`} onClick={() => navigate('/templates')}>
+              <span>Templates</span>
+              <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.8 }}>151</span>
+            </button>
+            <button className={`nav-btn ${route.startsWith('/widgets') ? 'active' : ''}`} onClick={() => navigate('/widgets/scroll-video')}>
+              <span>Widgets</span>
+              <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.8 }}>35</span>
+            </button>
+            <button className={`nav-btn ${route.startsWith('/tools/') ? 'active' : ''}`} onClick={() => navigate('/tools/data-storytelling-maker/')}>
+              <span>Free Makers</span>
+            </button>
+            <button className={`nav-btn ${route === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings?tab=billing')}>
+              <span>Settings</span>
+            </button>
+          </nav>
         </div>
-        <nav className="nav">
-          <button className={`nav-btn ${route === '/' ? 'active' : ''}`} onClick={() => navigate('/')}>Home</button>
-          <button className={`nav-btn ${route.startsWith('/widgets') ? 'active' : ''}`} onClick={() => navigate('/widgets/scroll-video')}>Widgets</button>
-          <button className={`nav-btn ${route === '/templates' ? 'active' : ''}`} onClick={() => navigate('/templates')}>Templates (151)</button>
-          <button className={`nav-btn ${route.startsWith('/tools/') ? 'active' : ''}`} onClick={() => navigate('/tools/data-storytelling-maker/')}>Free Makers</button>
-          <button className={`nav-btn ${route === '/app' || route.startsWith('/editor/') ? 'active' : ''}`} onClick={() => navigate('/app')}>Editor</button>
+
+        <div style={{ display: 'grid', gap: '0.5rem', borderTop: '1px solid var(--border)', paddingTop: '0.85rem' }}>
           {isAuthed ? (
             <>
-              <button className={`nav-btn ${route === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings?tab=billing')}>
-                Settings ({balance} cr)
+              <button className="btn btn-sm" style={{ justifyContent: 'space-between' }} onClick={() => navigate('/settings?tab=billing')}>
+                <span>Credits</span>
+                <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{balance} cr</span>
               </button>
               <button
                 className="btn btn-sm"
@@ -126,37 +170,46 @@ export function App() {
               </button>
             </>
           ) : (
-            <button className="btn btn-sm btn-primary" onClick={() => navigate('/auth/login')}>Sign in</button>
+            <button className="btn btn-sm" onClick={() => navigate('/auth/login')}>
+              Sign in &rarr;
+            </button>
           )}
-        </nav>
-      </header>
+        </div>
+      </aside>
 
-      {route.startsWith('/widgets/') ? (
-        <PlaygroundPage
-          slug={route.slice('/widgets/'.length) || 'scroll-video'}
-          navigate={navigate}
-          onTryInEditor={handleTryWcfgInEditor}
-        />
-      ) : route === '/settings' ? (
-        <SettingsPage onBalanceChange={setBalance} />
-      ) : route === '/app' ? (
-        <EditorPage navigate={navigate} balance={balance} onBalanceChange={setBalance} />
-      ) : route.startsWith('/editor/') ? (
-        <EditorPage
-          storyId={route.slice('/editor/'.length)}
-          navigate={navigate}
-          balance={balance}
-          onBalanceChange={setBalance}
-        />
-      ) : (
-        <MarketingPage
-          route={route}
-          navigate={navigate}
-          onUseTemplate={handleUseTemplate}
-          onStartGeneratedStory={(id) => navigate(`/editor/${id}`)}
-          isAuthed={isAuthed}
-        />
-      )}
+      {/* Main Content Area with Ethiack-style Mono Section Crumb Bar */}
+      <div className="app-main">
+        <div className="mono-crumb-bar">
+          <div className="mono-crumb-list">
+            <span className={`mono-crumb-item ${route === '/' ? 'active' : ''}`} onClick={() => navigate('/')}>index.page</span>
+            <span className={`mono-crumb-item ${route.startsWith('/widgets') ? 'active' : ''}`} onClick={() => navigate('/widgets/scroll-video')}>widgets.section</span>
+            <span className={`mono-crumb-item ${route === '/templates' ? 'active' : ''}`} onClick={() => navigate('/templates')}>templates.section</span>
+            <span className={`mono-crumb-item ${route.startsWith('/tools/') ? 'active' : ''}`} onClick={() => navigate('/tools/data-storytelling-maker/')}>makers.section</span>
+            <span className={`mono-crumb-item ${route === '/app' ? 'active' : ''}`} onClick={() => navigate('/app')}>studio.section</span>
+          </div>
+          <span>console.log · ready</span>
+        </div>
+
+        {route.startsWith('/widgets/') ? (
+          <PlaygroundPage
+            slug={route.slice('/widgets/'.length) || 'scroll-video'}
+            navigate={navigate}
+            onTryInEditor={handleTryWcfgInEditor}
+          />
+        ) : route === '/settings' ? (
+          <SettingsPage onBalanceChange={setBalance} />
+        ) : route === '/app' ? (
+          <EditorPage navigate={navigate} balance={balance} onBalanceChange={setBalance} />
+        ) : (
+          <MarketingPage
+            route={route}
+            navigate={navigate}
+            onUseTemplate={handleUseTemplate}
+            onStartGeneratedStory={(id) => navigate(`/editor/${id}`)}
+            isAuthed={isAuthed}
+          />
+        )}
+      </div>
     </div>
   );
 }

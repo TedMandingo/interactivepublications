@@ -180,125 +180,109 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     return () => window.removeEventListener('keydown', onKey);
   }, [editorMode, undoStack, redoStack, page]);
 
-  // Workspace Dashboard when no storyId is selected
+  // Workspace Dashboard when no storyId is selected (left menu is now in App.tsx .app-sidebar)
   if (!storyId || !story || !page) {
     return (
-      <div className="container">
-        <div className="workspace-shell">
-          <aside className="workspace-rail">
-            <div style={{ padding: '0.4rem 0.65rem 0.75rem', borderBottom: '1px solid var(--border)' }}>
-              <div style={{ fontWeight: 800, fontSize: '0.95rem' }}>Workspace</div>
-              <div className="muted" style={{ fontSize: '0.76rem' }}>{balance} credits available</div>
-            </div>
-            <button className="rail-item active" onClick={() => navigate('/app')}>Stories ({stories.length})</button>
-            <button className="rail-item" onClick={() => navigate('/templates')}>Templates (151)</button>
-            <button className="rail-item" onClick={() => navigate('/widgets/scroll-video')}>Widget Playground</button>
-            <button className="rail-item" onClick={() => navigate('/settings?tab=billing')}>Billing &amp; Credits</button>
-            <button className="rail-item" onClick={() => navigate('/settings?tab=integrations')}>MCP &amp; API Keys</button>
-            <button className="rail-item" onClick={() => navigate('/settings?tab=domains')}>Domains</button>
-          </aside>
+      <div className="container" style={{ display: 'grid', gap: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+          <div>
+            <span className="pill">Workspace · {balance} credits</span>
+            <h1 style={{ margin: '0.35rem 0 0.2rem' }}>Your Stories</h1>
+            <p className="muted" style={{ margin: 0 }}>Manual editing is always free. AI generation spends 48–72 credits.</p>
+          </div>
+          <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={() => setShowGenModal(true)}>+ Create with AI</button>
+            <button
+              className="btn"
+              onClick={async () => {
+                const res = await api.createStory({ templateId: 'data-storytelling-flagship' });
+                navigate(`/editor/${res.story.id}`);
+              }}
+            >
+              + Blank Story
+            </button>
+            <button className="btn" onClick={() => navigate('/templates')}>From Template</button>
+          </div>
+        </div>
 
-          <div style={{ display: 'grid', gap: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+        <div className="grid-3">
+          {stories.map((st) => (
+            <div key={st.id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.8rem' }}>
               <div>
-                <h1 style={{ margin: '0 0 0.2rem' }}>Your Stories</h1>
-                <p className="muted" style={{ margin: 0 }}>Manual editing is always free. AI generation spends 48–72 credits.</p>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                  <span className="pill">{st.status}</span>
+                  <span className="muted" style={{ fontSize: '0.75rem' }}>{st.origin}</span>
+                </div>
+                <h3 style={{ margin: '0.6rem 0 0.2rem' }}>{st.page.title}</h3>
+                <div className="muted" style={{ fontSize: '0.8rem' }}>{st.page.sections.length} sections</div>
               </div>
-              <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-                <button className="btn btn-primary" onClick={() => setShowGenModal(true)}>+ Create with AI</button>
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <button className="btn btn-sm btn-primary" onClick={() => navigate(`/editor/${st.id}`)}>Open Editor</button>
                 <button
-                  className="btn"
+                  className="btn btn-sm"
                   onClick={async () => {
-                    const res = await api.createStory({ templateId: 'data-storytelling-flagship' });
-                    navigate(`/editor/${res.story.id}`);
+                    const res = await api.duplicateStory(st.id);
+                    setStories((prev) => [res.story, ...prev]);
                   }}
                 >
-                  + Blank Story
+                  Duplicate
                 </button>
-                <button className="btn" onClick={() => navigate('/templates')}>From Template</button>
+                {st.status === 'published' && st.slug && (
+                  <a className="btn btn-sm" href={`/s/${st.slug}`} target="_blank" rel="noreferrer">View Live</a>
+                )}
               </div>
             </div>
+          ))}
+        </div>
 
-            <div className="grid-3">
-              {stories.map((st) => (
-                <div key={st.id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.8rem' }}>
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
-                      <span className="pill">{st.status}</span>
-                      <span className="muted" style={{ fontSize: '0.75rem' }}>{st.origin}</span>
-                    </div>
-                    <h3 style={{ margin: '0.6rem 0 0.2rem' }}>{st.page.title}</h3>
-                    <div className="muted" style={{ fontSize: '0.8rem' }}>{st.page.sections.length} sections</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                    <button className="btn btn-sm btn-primary" onClick={() => navigate(`/editor/${st.id}`)}>Open Editor</button>
+        {/* Download Dummy Content Hub */}
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.9rem' }}>
+            <div>
+              <span className="pill">Sample Data &amp; Story Kits</span>
+              <h2 style={{ margin: '0.35rem 0 0.1rem' }}>Download Dummy Content</h2>
+              <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+                Download sample CSV datasets, Markdown briefs, or a ready-made JSON story config—or load them straight into the editor.
+              </p>
+            </div>
+          </div>
+          <div className="grid-3">
+            {samples.map((smp) => (
+              <div key={smp.filename} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 12, padding: '0.9rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.65rem' }}>
+                <div>
+                  <span className="pill">{smp.kind.toUpperCase()} · {smp.byteSize} B</span>
+                  <div style={{ fontWeight: 700, marginTop: '0.45rem', fontSize: '0.92rem' }}>{smp.title}</div>
+                  <p className="muted" style={{ fontSize: '0.78rem', margin: '0.25rem 0 0' }}>{smp.description}</p>
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <a className="btn btn-sm" href={smp.downloadUrl} download={smp.filename}>Download</a>
+                  {smp.kind === 'json' ? (
                     <button
-                      className="btn btn-sm"
+                      className="btn btn-sm btn-primary"
                       onClick={async () => {
-                        const res = await api.duplicateStory(st.id);
-                        setStories((prev) => [res.story, ...prev]);
+                        const parsed = JSON.parse(smp.content) as Page;
+                        const res = await api.createStory({ page: parsed });
+                        navigate(`/editor/${res.story.id}`);
                       }}
                     >
-                      Duplicate
+                      Open in Editor
                     </button>
-                    {st.status === 'published' && st.slug && (
-                      <a className="btn btn-sm" href={`/s/${st.slug}`} target="_blank" rel="noreferrer">View Live</a>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Download Dummy Content Hub */}
-            <div className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.9rem' }}>
-                <div>
-                  <span className="pill">Sample Data &amp; Story Kits</span>
-                  <h2 style={{ margin: '0.35rem 0 0.1rem' }}>Download Dummy Content</h2>
-                  <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
-                    Download sample CSV datasets, Markdown briefs, or a ready-made JSON story config—or load them straight into the editor.
-                  </p>
+                  ) : (
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() => {
+                        setGenMode('upload');
+                        setGenTitle(smp.title.replace(/\s*\(.*?\)$/, ''));
+                        setGenUploadText(smp.content);
+                        setShowGenModal(true);
+                      }}
+                    >
+                      Use in AI Plan
+                    </button>
+                  )}
                 </div>
               </div>
-              <div className="grid-3">
-                {samples.map((smp) => (
-                  <div key={smp.filename} style={{ background: '#ffffff', border: '1px solid var(--border)', borderRadius: 14, padding: '0.9rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.65rem' }}>
-                    <div>
-                      <span className="pill">{smp.kind.toUpperCase()} · {smp.byteSize} B</span>
-                      <div style={{ fontWeight: 700, marginTop: '0.45rem', fontSize: '0.92rem' }}>{smp.title}</div>
-                      <p className="muted" style={{ fontSize: '0.78rem', margin: '0.25rem 0 0' }}>{smp.description}</p>
-                    </div>
-                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                      <a className="btn btn-sm" href={smp.downloadUrl} download={smp.filename}>Download</a>
-                      {smp.kind === 'json' ? (
-                        <button
-                          className="btn btn-sm btn-primary"
-                          onClick={async () => {
-                            const parsed = JSON.parse(smp.content) as Page;
-                            const res = await api.createStory({ page: parsed });
-                            navigate(`/editor/${res.story.id}`);
-                          }}
-                        >
-                          Open in Editor
-                        </button>
-                      ) : (
-                        <button
-                          className="btn btn-sm btn-primary"
-                          onClick={() => {
-                            setGenMode('upload');
-                            setGenTitle(smp.title.replace(/\s*\(.*?\)$/, ''));
-                            setGenUploadText(smp.content);
-                            setShowGenModal(true);
-                          }}
-                        >
-                          Use in AI Plan
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            ))}
           </div>
         </div>
 
@@ -309,8 +293,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
   function renderGenerationModal() {
     return (
-      <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
-        <div className="card" style={{ width: '100%', maxWidth: 760, maxHeight: '90vh', overflowY: 'auto', display: 'grid', gap: '1rem', background: '#ffffff' }}>
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 8, 8, 0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+        <div className="card" style={{ width: '100%', maxWidth: 760, maxHeight: '90vh', overflowY: 'auto', display: 'grid', gap: '1rem', background: 'var(--surface-solid)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={{ margin: 0 }}>AI Story Generator (4 Stages)</h2>
             <button className="btn btn-sm" onClick={() => { setShowGenModal(false); setScenePlan(null); }}>Close</button>
@@ -556,7 +540,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                             padding: '0.65rem',
                             borderRadius: 12,
                             border: `1.5px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
-                            background: active ? 'var(--accent-soft)' : '#ffffff',
+                            background: active ? 'var(--accent-soft)' : 'var(--surface-solid)',
                             cursor: 'pointer',
                             opacity: sec.hidden ? 0.5 : 1,
                           }}
@@ -717,7 +701,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   />
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
                     {allMedia.map((m, idx) => (
-                      <div key={idx} style={{ background: '#ffffff', border: '1px solid var(--border)', borderRadius: 10, padding: '0.4rem', display: 'grid', gap: '0.35rem' }}>
+                      <div key={idx} style={{ background: 'var(--surface-solid)', border: '1px solid var(--border)', borderRadius: 10, padding: '0.4rem', display: 'grid', gap: '0.35rem' }}>
                         <img src={m.preview} alt={m.label} style={{ width: '100%', height: 68, objectFit: 'cover', borderRadius: 6 }} />
                         <div style={{ fontSize: '0.72rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.label}</div>
                         <button
@@ -777,7 +761,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         {/* Center: Live Canvas */}
         <section className="editor-canvas-wrap">
           {editorMode === 'edit' && selectedSec && typeof selectedSec.widget.props.heading === 'string' && (
-            <div style={{ padding: '0.45rem 0.9rem', background: 'rgba(255,255,255,0.9)', borderBottom: '1px solid var(--border)', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ padding: '0.45rem 0.9rem', background: 'var(--bg-elev)', borderBottom: '1px solid var(--border)', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
               <span className="muted" style={{ fontSize: '0.78rem', whiteSpace: 'nowrap' }}>Inline Heading:</span>
               <input
                 className="input"
@@ -820,7 +804,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
             {rightTab === 'inspector' && selectedSec && selectedDef && (
               <div style={{ display: 'grid', gap: '1rem' }}>
-                <div style={{ background: '#ffffff', padding: '0.75rem', borderRadius: 12, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
+                <div style={{ background: 'var(--surface-solid)', padding: '0.75rem', borderRadius: 12, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
                   <div style={{ fontSize: '0.76rem', color: 'var(--muted)', fontWeight: 600 }}>
                     Tell AI how to change this {selectedDef.name} (4 cr)
                   </div>
@@ -865,7 +849,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 </div>
 
                 {/* Section-level Theme Override */}
-                <details style={{ background: '#ffffff', padding: '0.65rem 0.75rem', borderRadius: 12, border: '1px solid var(--border)' }}>
+                <details style={{ background: 'var(--surface-solid)', padding: '0.65rem 0.75rem', borderRadius: 12, border: '1px solid var(--border)' }}>
                   <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Section Theme Override</summary>
                   <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.6rem' }}>
                     <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
@@ -931,7 +915,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   Save Named Checkpoint
                 </button>
                 {story.versionHistory.map((chk) => (
-                  <div key={chk.id} style={{ background: '#ffffff', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                  <div key={chk.id} style={{ background: 'var(--surface-solid)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
                     <strong style={{ fontSize: '0.82rem' }}>{chk.label}</strong>
                     <div className="muted" style={{ fontSize: '0.74rem' }}>{chk.createdAt}</div>
                     <button className="btn btn-sm" style={{ marginTop: '0.35rem' }} onClick={() => commitPage(chk.page)}>
@@ -947,8 +931,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
       {/* Add Element / Section Modal */}
       {showAddModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
-          <div className="card" style={{ width: '100%', maxWidth: 840, maxHeight: '85vh', overflowY: 'auto', background: '#ffffff' }}>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 8, 8, 0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+          <div className="card" style={{ width: '100%', maxWidth: 840, maxHeight: '85vh', overflowY: 'auto', background: 'var(--surface-solid)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
               <h2 style={{ margin: 0 }}>Add Element ({widgets.length} Widgets)</h2>
               <button className="btn btn-sm" onClick={() => setShowAddModal(false)}>Close</button>
@@ -988,8 +972,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
       {/* Publish & Embed Modal */}
       {showPublishModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
-          <div className="card" style={{ width: '100%', maxWidth: 640, display: 'grid', gap: '0.9rem', background: '#ffffff' }}>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(2, 8, 8, 0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+          <div className="card" style={{ width: '100%', maxWidth: 640, display: 'grid', gap: '0.9rem', background: 'var(--surface-solid)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ margin: 0 }}>Publish &amp; Export</h2>
               <button className="btn btn-sm" onClick={() => setShowPublishModal(false)}>Close</button>
