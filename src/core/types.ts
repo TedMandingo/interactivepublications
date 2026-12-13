@@ -155,6 +155,21 @@ export type WidgetInstance = {
   theme?: Partial<DesignTokens>;
 };
 
+export type SectionLayout = {
+  heightPercent?: number;
+  verticalAlign?: 'top' | 'middle' | 'bottom';
+  horizontalAlign?: 'left' | 'center' | 'right';
+  scrollTransition?: 'default' | 'expand' | 'fade_up' | 'slide_in' | 'zoom_out' | 'wipe' | 'tilt';
+  paddingV?: number;
+  paddingH?: number;
+  backgroundMode?: 'none' | 'color' | 'gradient' | 'image';
+  backgroundColor?: string;
+  gradientFrom?: string;
+  gradientTo?: string;
+  gradientAngle?: number;
+  backgroundImageUrl?: string;
+};
+
 export type Section = {
   id: string;
   hidden?: boolean;
@@ -163,7 +178,55 @@ export type Section = {
   /** True only if created via MCP `create_story` / `update_story`. */
   mcpCreated?: boolean;
   sourceBlockIds?: string[];
+  layout?: SectionLayout;
   widget: WidgetInstance;
+};
+
+export type PageHeaderConfig = {
+  show?: boolean;
+  style?: 'classic' | 'glass';
+  navMode?: 'bar' | 'menu';
+  layout?: 'left' | 'nav_center' | 'logo_center' | 'together' | 'all_center';
+  logoType?: 'text' | 'image' | 'none';
+  logoText?: string;
+  backgroundColor?: string;
+  transparent?: boolean;
+  textColor?: string;
+  sticky?: boolean;
+  overlay?: boolean;
+  links?: Array<{ label: string; href: string }>;
+};
+
+export type PageFooterConfig = {
+  show?: boolean;
+  text?: string;
+  backgroundColor?: string;
+  textColor?: string;
+  links?: Array<{ label: string; href: string }>;
+};
+
+export type PageStylesConfig = {
+  defaultPadding?: string;
+  defaultMargin?: string;
+  contentWidth?: string;
+  customHeadingFont?: string;
+  customBodyFont?: string;
+};
+
+export type PageSettingsConfig = {
+  allowIndexing?: boolean;
+  canonicalUrl?: string;
+  ogImageUrl?: string;
+  passwordProtected?: boolean;
+  removeWatermark?: boolean;
+  soundtrackLabel?: string;
+  gdprConsent?: {
+    enabled: boolean;
+    message: string;
+    acceptLabel: string;
+    declineLabel?: string;
+    position: 'bottom_bar' | 'bottom_left' | 'bottom_right';
+  };
 };
 
 export type Page = {
@@ -173,6 +236,10 @@ export type Page = {
   footerText?: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  header?: PageHeaderConfig;
+  footer?: PageFooterConfig;
+  styles?: PageStylesConfig;
+  settings?: PageSettingsConfig;
   heroVideo?: {
     framesPath?: string;
     framesCount?: number;

@@ -63,6 +63,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
   // Original 2-pane left sidebar state
   const [leftPanel, setLeftPanel] = useState<'sections' | 'inspector' | 'styles' | 'header' | 'footer' | 'settings'>('sections');
+  const [inspectorMode, setInspectorMode] = useState<'widget' | 'section'>('widget');
+  const [spreadsheetPaste, setSpreadsheetPaste] = useState('');
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
   const [mobileView, setMobileView] = useState<boolean>(false);
   const [previewHtml, setPreviewHtml] = useState<string>('');
@@ -764,65 +766,286 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 </div>
               )}
 
-              {/* PANEL 2: CONTEXTUAL SECTION INSPECTOR (inside left sidebar!) */}
+              {/* PANEL 2: CONTEXTUAL SECTION & WIDGET INSPECTOR (inside left sidebar!) */}
               {leftPanel === 'inspector' && selectedSec && selectedDef && (
-                <div style={{ display: 'grid', gap: '0.9rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'grid', gap: '0.85rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
                     <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
-                    <span className="pill">{selectedDef.name}</span>
+                    <div style={{ display: 'inline-flex', background: 'var(--surface)', padding: 2, borderRadius: 8, border: '1px solid var(--border)' }}>
+                      <button className={`btn btn-sm ${inspectorMode === 'widget' ? 'btn-primary' : ''}`} style={{ border: 0, fontSize: '0.72rem' }} onClick={() => setInspectorMode('widget')}>Widget</button>
+                      <button className={`btn btn-sm ${inspectorMode === 'section' ? 'btn-primary' : ''}`} style={{ border: 0, fontSize: '0.72rem' }} onClick={() => setInspectorMode('section')}>Section</button>
+                    </div>
                   </div>
 
-                  {/* Section-level Theme Override */}
-                  <details style={{ background: 'var(--surface)', padding: '0.6rem 0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
-                    <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>Section Colors Override</summary>
-                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginTop: '0.5rem', flexWrap: 'wrap' }}>
-                      <label className="label" style={{ margin: 0 }}>Accent</label>
-                      <input
-                        type="color"
-                        value={selectedSec.widget.theme?.accentColor || page.design.accentColor}
-                        onChange={(e) => {
-                          const nextSecs = page.sections.map((s) =>
-                            s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, accentColor: e.target.value } } } : s,
-                          );
-                          commitPage({ ...page, sections: nextSecs });
-                        }}
-                      />
-                      <label className="label" style={{ margin: 0 }}>Bg</label>
-                      <input
-                        type="color"
-                        value={selectedSec.widget.theme?.backgroundColor || page.design.backgroundColor}
-                        onChange={(e) => {
-                          const nextSecs = page.sections.map((s) =>
-                            s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, backgroundColor: e.target.value } } } : s,
-                          );
-                          commitPage({ ...page, sections: nextSecs });
-                        }}
-                      />
-                      <button
-                        className="btn btn-sm"
-                        onClick={() => {
-                          const nextSecs = page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: undefined } } : s));
-                          commitPage({ ...page, sections: nextSecs });
-                        }}
-                      >Reset</button>
-                    </div>
-                  </details>
+                  {inspectorMode === 'section' ? (
+                    <div style={{ display: 'grid', gap: '0.65rem' }}>
+                      <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                        <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>1. Background</summary>
+                        <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+                          <select
+                            className="select"
+                            value={selectedSec.layout?.backgroundMode || 'none'}
+                            onChange={(e) => {
+                              const mode = e.target.value as NonNullable<Section['layout']>['backgroundMode'];
+                              commitPage({
+                                ...page,
+                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundMode: mode } } : s)),
+                              });
+                            }}
+                          >
+                            <option value="none">None (Story background)</option>
+                            <option value="color">Color</option>
+                            <option value="gradient">Gradient</option>
+                            <option value="image">Image</option>
+                          </select>
+                          {selectedSec.layout?.backgroundMode === 'color' && (
+                            <input
+                              type="color"
+                              value={selectedSec.layout.backgroundColor || page.design.backgroundColor}
+                              onChange={(e) =>
+                                commitPage({
+                                  ...page,
+                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundColor: e.target.value } } : s)),
+                                })
+                              }
+                            />
+                          )}
+                          {selectedSec.layout?.backgroundMode === 'gradient' && (
+                            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                              <input
+                                type="color"
+                                value={selectedSec.layout.gradientFrom || '#0b0b10'}
+                                onChange={(e) =>
+                                  commitPage({
+                                    ...page,
+                                    sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, gradientFrom: e.target.value } } : s)),
+                                  })
+                                }
+                              />
+                              <span>&rarr;</span>
+                              <input
+                                type="color"
+                                value={selectedSec.layout.gradientTo || page.design.accentColor}
+                                onChange={(e) =>
+                                  commitPage({
+                                    ...page,
+                                    sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, gradientTo: e.target.value } } : s)),
+                                  })
+                                }
+                              />
+                            </div>
+                          )}
+                          {selectedSec.layout?.backgroundMode === 'image' && (
+                            <input
+                              className="input"
+                              placeholder="https://images.unsplash.com/..."
+                              value={selectedSec.layout.backgroundImageUrl || ''}
+                              onChange={(e) =>
+                                commitPage({
+                                  ...page,
+                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundImageUrl: e.target.value } } : s)),
+                                })
+                              }
+                            />
+                          )}
+                        </div>
+                      </details>
 
-                  <SchemaForm
-                    schema={selectedDef.schema}
-                    propsValue={selectedSec.widget.props}
-                    onChange={(nextProps) => {
-                      const nextSecs = page.sections.map((s) =>
-                        s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s,
-                      );
-                      commitPage({ ...page, sections: nextSecs });
-                    }}
-                  />
+                      <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                        <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>2. Height ({selectedSec.layout?.heightPercent ?? 0}%)</summary>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={selectedSec.layout?.heightPercent ?? 0}
+                          onChange={(e) =>
+                            commitPage({
+                              ...page,
+                              sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, heightPercent: Number(e.target.value) } } : s)),
+                            })
+                          }
+                          style={{ width: '100%', marginTop: '0.5rem' }}
+                        />
+                      </details>
+
+                      <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                        <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>3. Content position</summary>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem', marginTop: '0.5rem' }}>
+                          <select
+                            className="select"
+                            value={selectedSec.layout?.verticalAlign || 'middle'}
+                            onChange={(e) =>
+                              commitPage({
+                                ...page,
+                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, verticalAlign: e.target.value as 'top' | 'middle' | 'bottom' } } : s)),
+                              })
+                            }
+                          >
+                            <option value="top">Top</option>
+                            <option value="middle">Middle</option>
+                            <option value="bottom">Bottom</option>
+                          </select>
+                          <select
+                            className="select"
+                            value={selectedSec.layout?.horizontalAlign || 'center'}
+                            onChange={(e) =>
+                              commitPage({
+                                ...page,
+                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, horizontalAlign: e.target.value as 'left' | 'center' | 'right' } } : s)),
+                              })
+                            }
+                          >
+                            <option value="left">Left</option>
+                            <option value="center">Center</option>
+                            <option value="right">Right</option>
+                          </select>
+                        </div>
+                      </details>
+
+                      <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                        <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>4. Scroll transition</summary>
+                        <select
+                          className="select"
+                          style={{ marginTop: '0.5rem' }}
+                          value={selectedSec.layout?.scrollTransition || 'default'}
+                          onChange={(e) =>
+                            commitPage({
+                              ...page,
+                              sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, scrollTransition: e.target.value as NonNullable<Section['layout']>['scrollTransition'] } } : s)),
+                            })
+                          }
+                        >
+                          <option value="default">Default</option>
+                          <option value="expand">Expand</option>
+                          <option value="fade_up">Fade up</option>
+                          <option value="slide_in">Slide in</option>
+                          <option value="zoom_out">Zoom out</option>
+                          <option value="wipe">Wipe</option>
+                          <option value="tilt">Tilt</option>
+                        </select>
+                      </details>
+
+                      <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                        <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>5. Spacing</summary>
+                        <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+                          <label className="label" style={{ margin: 0 }}>Vertical padding ({selectedSec.layout?.paddingV ?? 48}px)</label>
+                          <input
+                            type="range"
+                            min={0}
+                            max={120}
+                            value={selectedSec.layout?.paddingV ?? 48}
+                            onChange={(e) =>
+                              commitPage({
+                                ...page,
+                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, paddingV: Number(e.target.value) } } : s)),
+                              })
+                            }
+                          />
+                          <label className="label" style={{ margin: 0 }}>Horizontal padding ({selectedSec.layout?.paddingH ?? 24}px)</label>
+                          <input
+                            type="range"
+                            min={0}
+                            max={120}
+                            value={selectedSec.layout?.paddingH ?? 24}
+                            onChange={(e) =>
+                              commitPage({
+                                ...page,
+                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, paddingH: Number(e.target.value) } } : s)),
+                              })
+                            }
+                          />
+                        </div>
+                      </details>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Section-level Theme Override */}
+                      <details style={{ background: 'var(--surface)', padding: '0.6rem 0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                        <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>Colors Override</summary>
+                        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                          <label className="label" style={{ margin: 0 }}>Accent</label>
+                          <input
+                            type="color"
+                            value={selectedSec.widget.theme?.accentColor || page.design.accentColor}
+                            onChange={(e) => {
+                              const nextSecs = page.sections.map((s) =>
+                                s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, accentColor: e.target.value } } } : s,
+                              );
+                              commitPage({ ...page, sections: nextSecs });
+                            }}
+                          />
+                          <label className="label" style={{ margin: 0 }}>Bg</label>
+                          <input
+                            type="color"
+                            value={selectedSec.widget.theme?.backgroundColor || page.design.backgroundColor}
+                            onChange={(e) => {
+                              const nextSecs = page.sections.map((s) =>
+                                s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, backgroundColor: e.target.value } } } : s,
+                              );
+                              commitPage({ ...page, sections: nextSecs });
+                            }}
+                          />
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => {
+                              const nextSecs = page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: undefined } } : s));
+                              commitPage({ ...page, sections: nextSecs });
+                            }}
+                          >Reset</button>
+                        </div>
+                      </details>
+
+                      {/* Paste from a spreadsheet importer for data-array charts */}
+                      {selectedDef.group === 'charts' && Array.isArray(selectedSec.widget.props.data) && (
+                        <details style={{ background: 'var(--surface)', padding: '0.6rem 0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                          <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>Paste from a spreadsheet</summary>
+                          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+                            <textarea
+                              className="textarea"
+                              rows={3}
+                              placeholder="Solar, 420&#10;Wind, 310&#10;Hydro, 185"
+                              value={spreadsheetPaste}
+                              onChange={(e) => setSpreadsheetPaste(e.target.value)}
+                            />
+                            <button
+                              className="btn btn-sm btn-primary"
+                              onClick={() => {
+                                const rows = spreadsheetPaste
+                                  .split(/\r?\n/)
+                                  .map((l) => l.split(/[,\t]/).map((c) => c.trim()))
+                                  .filter((cols) => cols.length >= 2 && !Number.isNaN(Number(cols[1])));
+                                if (!rows.length) return;
+                                const nextData = rows.map((r) => ({ label: r[0], value: Number(r[1]), note: r[2] || '' }));
+                                const nextSecs = page.sections.map((s) =>
+                                  s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: { ...s.widget.props, data: nextData } } } : s,
+                                );
+                                commitPage({ ...page, sections: nextSecs });
+                                setSpreadsheetPaste('');
+                              }}
+                            >
+                              Replace the rows with these
+                            </button>
+                          </div>
+                        </details>
+                      )}
+
+                      <SchemaForm
+                        schema={selectedDef.schema}
+                        propsValue={selectedSec.widget.props}
+                        onChange={(nextProps) => {
+                          const nextSecs = page.sections.map((s) =>
+                            s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s,
+                          );
+                          commitPage({ ...page, sections: nextSecs });
+                        }}
+                      />
+                    </>
+                  )}
 
                   {/* Bottom AI Prompt inside Inspector */}
                   <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
                     <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-                      Tell AI how to change this {selectedDef.name} (4 cr)
+                      Tell AI how to change this {inspectorMode === 'section' ? 'Section' : selectedDef.name} (4 cr)
                     </div>
                     <div style={{ display: 'flex', gap: '0.35rem' }}>
                       <input
@@ -866,7 +1089,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 </div>
               )}
 
-              {/* PANEL 3: STYLES */}
+              {/* PANEL 3: STYLES (Story styles: Colors, Typography + Custom font, Default spacing, Layout) */}
               {leftPanel === 'styles' && (
                 <div style={{ display: 'grid', gap: '0.85rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -874,87 +1097,264 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                     <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
                   </div>
                   {contrast.warnings.map((w) => <div key={w} className="warn-box">{w}</div>)}
-                  <div>
-                    <label className="label">Background</label>
-                    <input type="color" value={page.design.backgroundColor} onChange={(e) => commitPage({ ...page, design: { ...page.design, backgroundColor: e.target.value } })} />
-                  </div>
-                  <div>
-                    <label className="label">Text</label>
-                    <input type="color" value={page.design.textColor} onChange={(e) => commitPage({ ...page, design: { ...page.design, textColor: e.target.value } })} />
-                  </div>
-                  <div>
-                    <label className="label">Accent</label>
-                    <input type="color" value={page.design.accentColor} onChange={(e) => commitPage({ ...page, design: { ...page.design, accentColor: e.target.value } })} />
-                  </div>
-                  <div>
-                    <label className="label">Heading Font</label>
-                    <select className="select" value={page.design.headingFont} onChange={(e) => commitPage({ ...page, design: { ...page.design, headingFont: e.target.value } })}>
-                      {SUPPORTED_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="label">Body Font</label>
-                    <select className="select" value={page.design.bodyFont} onChange={(e) => commitPage({ ...page, design: { ...page.design, bodyFont: e.target.value } })}>
-                      {SUPPORTED_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
-                    </select>
-                  </div>
+                  <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Colors</summary>
+                    <div style={{ display: 'grid', gap: '0.55rem', marginTop: '0.55rem' }}>
+                      {([
+                        ['Background', 'backgroundColor'],
+                        ['Text', 'textColor'],
+                        ['Accent', 'accentColor'],
+                      ] as const).map(([lbl, key]) => (
+                        <div key={key} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                          <label className="label" style={{ margin: 0, width: 78 }}>{lbl}</label>
+                          <input type="color" value={page.design[key]} onChange={(e) => commitPage({ ...page, design: { ...page.design, [key]: e.target.value } })} />
+                          <input className="input" style={{ padding: '0.3rem 0.5rem' }} value={page.design[key]} onChange={(e) => commitPage({ ...page, design: { ...page.design, [key]: e.target.value } })} />
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+
+                  <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Typography</summary>
+                    <div style={{ display: 'grid', gap: '0.55rem', marginTop: '0.55rem' }}>
+                      <div>
+                        <label className="label">Heading</label>
+                        <select className="select" value={page.design.headingFont} onChange={(e) => commitPage({ ...page, design: { ...page.design, headingFont: e.target.value } })}>
+                          {SUPPORTED_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="label">Body</label>
+                        <select className="select" value={page.design.bodyFont} onChange={(e) => commitPage({ ...page, design: { ...page.design, bodyFont: e.target.value } })}>
+                          {SUPPORTED_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="label">Custom heading font</label>
+                        <input
+                          className="input"
+                          placeholder="e.g. DM Sans"
+                          value={page.styles?.customHeadingFont || ''}
+                          onChange={(e) => commitPage({ ...page, styles: { ...page.styles, customHeadingFont: e.target.value } })}
+                        />
+                      </div>
+                      <div>
+                        <label className="label">Custom body font</label>
+                        <input
+                          className="input"
+                          placeholder="e.g. DM Sans"
+                          value={page.styles?.customBodyFont || ''}
+                          onChange={(e) => commitPage({ ...page, styles: { ...page.styles, customBodyFont: e.target.value } })}
+                        />
+                      </div>
+                    </div>
+                  </details>
+
+                  <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Default spacing &amp; Layout</summary>
+                    <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+                      <div>
+                        <label className="label">Padding</label>
+                        <input className="input" placeholder="20px" value={page.styles?.defaultPadding || '20px'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, defaultPadding: e.target.value } })} />
+                      </div>
+                      <div>
+                        <label className="label">Margin</label>
+                        <input className="input" placeholder="0" value={page.styles?.defaultMargin || '0'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, defaultMargin: e.target.value } })} />
+                      </div>
+                      <div>
+                        <label className="label">Content width</label>
+                        <input className="input" placeholder="100%" value={page.styles?.contentWidth || '100%'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, contentWidth: e.target.value } })} />
+                      </div>
+                    </div>
+                  </details>
                 </div>
               )}
 
-              {/* PANEL 4: HEADER */}
-              {leftPanel === 'header' && (
-                <div style={{ display: 'grid', gap: '0.85rem' }}>
+              {/* PANEL 4 & 5: HEADER & FOOTER (4-accordion drawer matched to app.scrollytelling.ai) */}
+              {(leftPanel === 'header' || leftPanel === 'footer') && (
+                <div style={{ display: 'grid', gap: '0.75rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>Header</strong>
+                    <strong>Header &amp; Footer</strong>
                     <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
                   </div>
-                  <div>
-                    <label className="label">Story Title</label>
-                    <input className="input" value={page.title} onChange={(e) => commitPage({ ...page, title: e.target.value })} />
-                  </div>
-                  <div>
-                    <label className="label">Logo URL</label>
-                    <input className="input" value={page.headerLogoUrl || ''} onChange={(e) => commitPage({ ...page, headerLogoUrl: e.target.value || undefined })} placeholder="https://..." />
-                  </div>
-                  <div>
-                    <label className="label">CTA Label</label>
-                    <input className="input" value={page.ctaLabel || ''} onChange={(e) => commitPage({ ...page, ctaLabel: e.target.value || undefined })} placeholder="Get started" />
-                  </div>
-                  <div>
-                    <label className="label">CTA URL</label>
-                    <input className="input" value={page.ctaUrl || ''} onChange={(e) => commitPage({ ...page, ctaUrl: e.target.value || undefined })} placeholder="https://..." />
-                  </div>
+
+                  <details open={leftPanel === 'header'} style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Header</summary>
+                    <div style={{ display: 'grid', gap: '0.55rem', marginTop: '0.55rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                        <input
+                          type="checkbox"
+                          checked={page.header?.show ?? Boolean(page.headerLogoUrl || page.ctaLabel)}
+                          onChange={(e) => commitPage({ ...page, header: { ...page.header, show: e.target.checked } })}
+                        />
+                        Show header
+                      </label>
+                      <div>
+                        <label className="label">Style</label>
+                        <select
+                          className="select"
+                          value={page.header?.style || 'classic'}
+                          onChange={(e) => commitPage({ ...page, header: { ...page.header, style: e.target.value as 'classic' | 'glass' } })}
+                        >
+                          <option value="classic">Classic (traditional bar)</option>
+                          <option value="glass">Glass (floating over hero)</option>
+                        </select>
+                      </div>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(page.header?.sticky)}
+                          onChange={(e) => commitPage({ ...page, header: { ...page.header, sticky: e.target.checked } })}
+                        />
+                        Sticky (stays at top while scrolling)
+                      </label>
+                      <div>
+                        <label className="label">Logo text</label>
+                        <input className="input" value={page.header?.logoText ?? page.title} onChange={(e) => commitPage({ ...page, header: { ...page.header, logoText: e.target.value } })} />
+                      </div>
+                      <div>
+                        <label className="label">Logo image URL (optional)</label>
+                        <input className="input" value={page.headerLogoUrl || ''} onChange={(e) => commitPage({ ...page, headerLogoUrl: e.target.value || undefined })} placeholder="https://..." />
+                      </div>
+                      <div>
+                        <label className="label">CTA Button Label</label>
+                        <input className="input" value={page.ctaLabel || ''} onChange={(e) => commitPage({ ...page, ctaLabel: e.target.value || undefined })} placeholder="Get started" />
+                      </div>
+                      <div>
+                        <label className="label">CTA URL</label>
+                        <input className="input" value={page.ctaUrl || ''} onChange={(e) => commitPage({ ...page, ctaUrl: e.target.value || undefined })} placeholder="https://..." />
+                      </div>
+                    </div>
+                  </details>
+
+                  <details open={leftPanel === 'footer'} style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Footer</summary>
+                    <div style={{ display: 'grid', gap: '0.55rem', marginTop: '0.55rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                        <input
+                          type="checkbox"
+                          checked={page.footer?.show ?? true}
+                          onChange={(e) => commitPage({ ...page, footer: { ...page.footer, show: e.target.checked } })}
+                        />
+                        Show footer
+                      </label>
+                      <div>
+                        <label className="label">Footer Text</label>
+                        <input className="input" value={page.footer?.text ?? page.footerText ?? ''} onChange={(e) => commitPage({ ...page, footerText: e.target.value || undefined, footer: { ...page.footer, text: e.target.value } })} placeholder="© 2026 Editorial Team" />
+                      </div>
+                    </div>
+                  </details>
                 </div>
               )}
 
-              {/* PANEL 5: FOOTER */}
-              {leftPanel === 'footer' && (
-                <div style={{ display: 'grid', gap: '0.85rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>Footer</strong>
-                    <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
-                  </div>
-                  <div>
-                    <label className="label">Footer Text</label>
-                    <input className="input" value={page.footerText || ''} onChange={(e) => commitPage({ ...page, footerText: e.target.value || undefined })} placeholder="© 2026 Editorial Team" />
-                  </div>
-                </div>
-              )}
-
-              {/* PANEL 6: STORY SETTINGS (SEO, Media Library, Leads, History) */}
+              {/* PANEL 6: STORY SETTINGS (7 accordions + Media Library, History, Leads) */}
               {leftPanel === 'settings' && (
-                <div style={{ display: 'grid', gap: '1rem' }}>
+                <div style={{ display: 'grid', gap: '0.75rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <strong>Story settings</strong>
                     <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
                   </div>
 
-                  <div>
-                    <label className="label">Meta description (SEO)</label>
-                    <textarea className="textarea" rows={3} value={page.description || ''} onChange={(e) => commitPage({ ...page, description: e.target.value || undefined })} />
-                  </div>
+                  <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Cookie consent (GDPR)</summary>
+                    <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(page.settings?.gdprConsent?.enabled)}
+                          onChange={(e) =>
+                            commitPage({
+                              ...page,
+                              settings: {
+                                ...page.settings,
+                                gdprConsent: {
+                                  enabled: e.target.checked,
+                                  message: page.settings?.gdprConsent?.message || 'We use cookieless analytics to improve this story.',
+                                  acceptLabel: page.settings?.gdprConsent?.acceptLabel || 'Accept',
+                                  position: page.settings?.gdprConsent?.position || 'bottom_bar',
+                                },
+                              },
+                            })
+                          }
+                        />
+                        Show cookie consent popup
+                      </label>
+                      {page.settings?.gdprConsent?.enabled && (
+                        <>
+                          <input
+                            className="input"
+                            value={page.settings.gdprConsent.message}
+                            onChange={(e) =>
+                              commitPage({
+                                ...page,
+                                settings: { ...page.settings, gdprConsent: { ...page.settings!.gdprConsent!, message: e.target.value } },
+                              })
+                            }
+                          />
+                          <select
+                            className="select"
+                            value={page.settings.gdprConsent.position}
+                            onChange={(e) =>
+                              commitPage({
+                                ...page,
+                                settings: { ...page.settings, gdprConsent: { ...page.settings!.gdprConsent!, position: e.target.value as 'bottom_bar' | 'bottom_left' | 'bottom_right' } },
+                              })
+                            }
+                          >
+                            <option value="bottom_bar">Bottom bar</option>
+                            <option value="bottom_left">Bottom-left card</option>
+                            <option value="bottom_right">Bottom-right card</option>
+                          </select>
+                        </>
+                      )}
+                    </div>
+                  </details>
 
                   <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Search engines &amp; Meta tags</summary>
+                    <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                        <input
+                          type="checkbox"
+                          checked={page.settings?.allowIndexing !== false}
+                          onChange={(e) => commitPage({ ...page, settings: { ...page.settings, allowIndexing: e.target.checked } })}
+                        />
+                        Allow indexing
+                      </label>
+                      <div>
+                        <label className="label">Canonical URL</label>
+                        <input className="input" placeholder="https://example.com/story" value={page.settings?.canonicalUrl || ''} onChange={(e) => commitPage({ ...page, settings: { ...page.settings, canonicalUrl: e.target.value } })} />
+                      </div>
+                      <div>
+                        <label className="label">Share image (1200x630)</label>
+                        <input className="input" placeholder="https://..." value={page.settings?.ogImageUrl || ''} onChange={(e) => commitPage({ ...page, settings: { ...page.settings, ogImageUrl: e.target.value } })} />
+                      </div>
+                      <div>
+                        <label className="label">Meta description</label>
+                        <textarea className="textarea" rows={2} value={page.description || ''} onChange={(e) => commitPage({ ...page, description: e.target.value || undefined })} />
+                      </div>
+                    </div>
+                  </details>
+
+                  <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Branding &amp; Soundtrack</summary>
+                    <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(page.settings?.removeWatermark)}
+                          onChange={(e) => commitPage({ ...page, settings: { ...page.settings, removeWatermark: e.target.checked } })}
+                        />
+                        Remove watermark (Pro)
+                      </label>
+                      <div>
+                        <label className="label">Soundtrack button text</label>
+                        <input className="input" placeholder="Play sound" value={page.settings?.soundtrackLabel || ''} onChange={(e) => commitPage({ ...page, settings: { ...page.settings, soundtrackLabel: e.target.value } })} />
+                      </div>
+                    </div>
+                  </details>
+
+                  <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
                     <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Media Library ({allMedia.length})</summary>
                     <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
                       <input

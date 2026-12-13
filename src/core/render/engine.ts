@@ -25,6 +25,7 @@ function renderWidgetBody(
   tokens: DesignTokens,
   sectionId: string,
   opts: RenderOptions,
+  layout?: import('../types.ts').SectionLayout,
 ): { scope: string; css: string; html: string } {
   const resolved = resolveThemeCascade(tokens, instance);
   const scope = `sc-w-${deterministicHash({ type: instance.type, props: instance.props, theme: resolved }, 8)}`;
@@ -63,7 +64,22 @@ function renderWidgetBody(
   --sc-w-body-font: ${bStack};
 }`;
 
-  const wrappedHtml = `<section id="${escapeAttr(sectionId)}" class="sc-widget" data-sc-scope="${scope}" data-sc-widget="${escapeAttr(sectionId)}" data-sc-widget-type="${escapeAttr(instance.type)}">
+  const layoutStyles: string[] = [];
+  if (layout?.heightPercent && layout.heightPercent > 0) {
+    layoutStyles.push(`min-height:${layout.heightPercent}vh`);
+  }
+  if (layout?.paddingV !== undefined || layout?.paddingH !== undefined) {
+    layoutStyles.push(`padding:${layout.paddingV ?? 48}px ${layout.paddingH ?? 24}px`);
+  }
+  if (layout?.backgroundMode === 'color' && layout.backgroundColor) {
+    layoutStyles.push(`background:${escapeAttr(layout.backgroundColor)}`);
+  } else if (layout?.backgroundMode === 'gradient' && layout.gradientFrom && layout.gradientTo) {
+    layoutStyles.push(`background:linear-gradient(${layout.gradientAngle ?? 180}deg, ${escapeAttr(layout.gradientFrom)}, ${escapeAttr(layout.gradientTo)})`);
+  } else if (layout?.backgroundMode === 'image' && layout.backgroundImageUrl) {
+    layoutStyles.push(`background:url('${escapeAttr(layout.backgroundImageUrl)}') center/cover no-repeat`);
+  }
+
+  const wrappedHtml = `<section id="${escapeAttr(sectionId)}" class="sc-widget" data-sc-scope="${scope}" data-sc-widget="${escapeAttr(sectionId)}" data-sc-widget-type="${escapeAttr(instance.type)}"${layout?.scrollTransition ? ` data-sc-transition="${escapeAttr(layout.scrollTransition)}"` : ''}${layoutStyles.length ? ` style="${layoutStyles.join(';')}"` : ''}>
 ${frag.html}
 </section>`;
 
@@ -137,29 +153,56 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
   const page = check.value;
   const visibleSections = page.sections.filter((s) => !s.hidden);
   const rendered = visibleSections.map((sec) =>
-    renderWidgetBody(sec.widget, page.design, sec.id, opts),
+    renderWidgetBody(sec.widget, page.design, sec.id, opts, sec.layout),
   );
 
   const uniqueCss = Array.from(new Set(rendered.map((r) => r.css))).join('\n');
   const title = page.title;
   const desc = page.description || `${page.title} — interactive scroll story`;
   const resolved = resolveThemeCascade(page.design);
+  const hdr = page.header;
+  const ftr = page.footer;
+  const showHeader = hdr?.show ?? Boolean(page.headerLogoUrl || page.ctaLabel);
+  const showFooter = ftr?.show ?? Boolean(page.footerText || opts.watermark);
 
-  const headerHtml = page.headerLogoUrl
-    ? `<header style="padding:1rem 1.5rem;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid ${resolved.borderColor}">
-        <img src="${escapeAttr(page.headerLogoUrl)}" alt="${escapeAttr(title)}" style="height:32px;width:auto" />
-        <button type="button" onclick="document.body.classList.toggle('sc-static-mode')" style="background:none;border:1px solid ${resolved.borderColor};color:inherit;padding:0.35rem 0.75rem;border-radius:999px;cursor:pointer;font-size:0.8rem">Static Reading Mode</button>
+  const headerHtml = showHeader
+    ? `<header style="padding:0.9rem 1.5rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;${hdr?.sticky ? 'position:sticky;top:0;z-index:850;' : ''}${hdr?.style === 'glass' ? 'backdrop-filter:blur(14px);background:rgba(12,12,18,0.68);' : `background:${hdr?.transparent ? 'transparent' : (hdr?.backgroundColor || resolved.backgroundColor)};`}color:${hdr?.textColor || resolved.textColor};border-bottom:1px solid ${resolved.borderColor}">
+        <div style="display:flex;align-items:center;gap:0.75rem;font-weight:700">
+          ${page.headerLogoUrl && hdr?.logoType !== 'none' ? `<img src="${escapeAttr(page.headerLogoUrl)}" alt="${escapeAttr(title)}" style="height:28px;width:auto" />` : hdr?.logoType !== 'none' ? `<span>${escapeHtml(hdr?.logoText || title)}</span>` : ''}
+        </div>
+        <nav style="display:flex;align-items:center;gap:1rem;font-size:0.86rem">
+          ${(hdr?.links || []).map((l) => `<a href="${escapeAttr(l.href)}" style="color:inherit;text-decoration:none">${escapeHtml(l.label)}</a>`).join('')}
+          ${page.ctaLabel ? `<a class="sc-btn" href="${escapeAttr(page.ctaUrl || '#')}">${escapeHtml(page.ctaLabel)}</a>` : ''}
+        </nav>
       </header>`
     : `<div style="position:fixed;top:10px;right:12px;z-index:900">
         <button type="button" onclick="document.body.classList.toggle('sc-static-mode')" style="background:${resolved.surfaceColor};border:1px solid ${resolved.borderColor};color:inherit;padding:0.35rem 0.75rem;border-radius:999px;cursor:pointer;font-size:0.78rem">Static view</button>
       </div>`;
 
-  const footerHtml = page.footerText || opts.watermark
-    ? `<footer style="padding:2rem 1.5rem;border-top:1px solid ${resolved.borderColor};display:flex;justify-content:space-between;flex-wrap:wrap;gap:1rem;font-size:0.88rem;color:${resolved.mutedTextColor}">
-        <span>${escapeHtml(page.footerText || '')}</span>
-        ${opts.watermark ? `<span>Made with ScrollCraft (Free Plan)</span>` : ''}
+  const footerText = ftr?.text ?? page.footerText ?? '';
+  const showWatermark = opts.watermark && !page.settings?.removeWatermark;
+  const footerHtml = showFooter || showWatermark
+    ? `<footer style="padding:2rem 1.5rem;background:${ftr?.backgroundColor || 'transparent'};color:${ftr?.textColor || resolved.mutedTextColor};border-top:1px solid ${resolved.borderColor};display:flex;justify-content:space-between;flex-wrap:wrap;gap:1rem;font-size:0.88rem">
+        <span>${escapeHtml(footerText)}</span>
+        <div style="display:flex;gap:1rem;flex-wrap:wrap">
+          ${(ftr?.links || []).map((l) => `<a href="${escapeAttr(l.href)}" style="color:inherit">${escapeHtml(l.label)}</a>`).join('')}
+          ${showWatermark ? `<span>Made with ScrollCraft (Free Plan)</span>` : ''}
+        </div>
       </footer>`
     : '';
+
+  const gdpr = page.settings?.gdprConsent;
+  const gdprHtml = gdpr?.enabled
+    ? `<div id="sc-gdpr-bar" style="position:fixed;bottom:16px;${gdpr.position === 'bottom_left' ? 'left:16px;max-width:360px;' : gdpr.position === 'bottom_right' ? 'right:16px;max-width:360px;' : 'left:16px;right:16px;'}z-index:950;background:rgba(17,17,17,0.96);color:#fff;border:1px solid rgba(255,255,255,0.2);border-radius:12px;padding:0.9rem 1.1rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;font-size:0.84rem">
+        <span>${escapeHtml(gdpr.message)}</span>
+        <div style="display:flex;gap:0.45rem;flex-shrink:0">
+          ${gdpr.declineLabel ? `<button type="button" onclick="document.getElementById('sc-gdpr-bar').remove()" style="background:transparent;color:#ccc;border:1px solid rgba(255,255,255,0.25);padding:0.35rem 0.7rem;border-radius:8px;cursor:pointer">${escapeHtml(gdpr.declineLabel)}</button>` : ''}
+          <button type="button" onclick="document.getElementById('sc-gdpr-bar').remove()" class="sc-btn">${escapeHtml(gdpr.acceptLabel || 'Accept')}</button>
+        </div>
+      </div>`
+    : '';
+
+  const canonical = page.settings?.canonicalUrl || opts.canonicalUrl;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -171,8 +214,10 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
 <meta property="og:title" content="${escapeAttr(title)}" />
 <meta property="og:description" content="${escapeAttr(desc)}" />
 <meta property="og:type" content="article" />
+${page.settings?.ogImageUrl ? `<meta property="og:image" content="${escapeAttr(page.settings.ogImageUrl)}" />` : ''}
+${page.settings?.allowIndexing === false ? `<meta name="robots" content="noindex, nofollow" />` : ''}
 <meta name="twitter:card" content="summary_large_image" />
-${opts.canonicalUrl ? `<link rel="canonical" href="${escapeAttr(opts.canonicalUrl)}" />` : ''}
+${canonical ? `<link rel="canonical" href="${escapeAttr(canonical)}" />` : ''}
 ${opts.oEmbedUrl ? `<link rel="alternate" type="application/json+oembed" href="${escapeAttr(opts.oEmbedUrl)}" title="${escapeAttr(title)}" />` : ''}
 <style>
 ${buildTypeRampCss(page.design)}
@@ -188,6 +233,7 @@ ${headerHtml}
 ${rendered.map((r) => r.html).join('\n')}
 </main>
 ${footerHtml}
+${gdprHtml}
 <noscript><div style="padding:1rem;border-top:1px solid ${resolved.borderColor}">JavaScript is disabled; reading in static accessible mode.</div></noscript>
 <script>${SHARED_RUNTIME_JS}</script>
 </body>
