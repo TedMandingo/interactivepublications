@@ -155,9 +155,12 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         slug: 'selecting-sub-parts',
         title: 'Selecting sub-parts',
-        summary: 'Switch between Widget props and Section settings.',
+        summary: 'Click individual pieces inside widgets and custom sections to style, reorder, inline-edit, or target with AI.',
         sections: [
-          { heading: 'Widget vs Section toggle', body: 'Inside the contextual Inspector, switch between Widget (schema-driven fields, array item lists, spreadsheet CSV paste) and Section (Background, Height, Content position, Scroll transition, Spacing).' },
+          { heading: 'Two-click piece selection & collection items', body: 'Click once to select a whole widget/section, then click again on a specific heading, paragraph, button, card, or image inside it (clicking stacking or carousel widgets lands directly on a piece). Double-click selected text to edit inline, or edit live inside Customize.' },
+          { heading: 'Part of … strip, breadcrumbs & Escape', body: 'While a piece is selected, use the Select widget tag pinned at the top-left of the canvas, the Part of … strip, the header breadcrumb chips, or press Escape to step up to the parent piece or whole widget and then clear selection.' },
+          { heading: 'Customize piece styles & Images list', body: 'Use Customize when a piece is selected to edit just that part’s content, typography, colors, spacing, and rounded corners/border—or select the widget itself to drag thumbnails, click to focus an image, remove (×), or + Add image.' },
+          { heading: 'Scoped AI chat', body: 'With any piece selected, ask AI to style or rewrite just that part (e.g. "make this gold" or "round the corners and add a subtle border").' },
         ],
       },
       {

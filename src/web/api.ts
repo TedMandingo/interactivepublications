@@ -160,16 +160,20 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ page, checkpointLabel }),
     }),
-  renderStory: (id: string, page?: Page, editorSelectedSectionId?: string) =>
+  renderStory: (id: string, page?: Page, editorSelectedSectionId?: string, editorSelectedPart?: string) =>
     apiFetch<{ html: string }>(`/api/stories/${id}/render`, {
       method: 'POST',
-      body: JSON.stringify({ page, ...(editorSelectedSectionId !== undefined ? { editorSelectedSectionId } : {}) }),
+      body: JSON.stringify({
+        page,
+        ...(editorSelectedSectionId !== undefined ? { editorSelectedSectionId } : {}),
+        ...(editorSelectedPart !== undefined ? { editorSelectedPart } : {}),
+      }),
     }),
   aiAction: (
     id: string,
     sectionId: string,
     action: 'rewrite' | 'shorten' | 'tone' | 'swap_image' | 'ai_spotlight' | 'custom_prompt',
-    opts?: { tone?: string; prompt?: string },
+    opts?: { tone?: string; prompt?: string; partPath?: string },
   ) =>
     apiFetch<{ story: Story; balance: number; cost: number }>(`/api/stories/${id}/ai-action`, {
       method: 'POST',

@@ -103,8 +103,8 @@ ${s} .sc-ch-table th, ${s} .sc-ch-table td { border-bottom: 1px solid var(--sc-w
     html: `
 <div class="sc-container">
   <span class="sc-kicker">${escapeHtml(kicker)}</span>
-  <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
-  ${subheading ? `<p class="sc-sub">${escapeHtml(subheading)}</p>` : ''}
+  <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+  ${subheading ? `<p class="sc-sub" data-sc-part="subheading" data-sc-part-label="Subheading" data-sc-editable="text">${escapeHtml(subheading)}</p>` : ''}
   <div class="sc-ch-grid">
     <div class="sc-ch-stage">
       ${svgHtml}
@@ -192,9 +192,9 @@ export function renderChartWidget(
 
     const steps = data
       .map(
-        (d, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
-          <strong>${escapeHtml(d.label)} — ${escapeHtml(fmt(d.value))}</strong>
-          ${d.note ? `<p style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(d.note)}</p>` : ''}
+        (d, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="data[${i}]" data-sc-part-label="${escapeAttr(d.label)}" data-active="${i === 0 ? 'true' : 'false'}">
+          <strong data-sc-part="data[${i}].label" data-sc-part-label="Bar #${i + 1} Label" data-sc-editable="text">${escapeHtml(d.label)}</strong> — <span>${escapeHtml(fmt(d.value))}</span>
+          ${d.note ? `<p data-sc-part="data[${i}].note" data-sc-part-label="Bar #${i + 1} Note" data-sc-editable="text" style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(d.note)}</p>` : ''}
         </div>`,
       )
       .join('');
@@ -246,9 +246,9 @@ export function renderChartWidget(
 
     const steps = series
       .map(
-        (sr, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
-          <strong>${escapeHtml(sr.name)}</strong>
-          <p style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(sr.annotation || `Latest: ${fmt(sr.values[sr.values.length - 1] ?? 0)}`)}</p>
+        (sr, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="series[${i}]" data-sc-part-label="${escapeAttr(sr.name)}" data-active="${i === 0 ? 'true' : 'false'}">
+          <strong data-sc-part="series[${i}].name" data-sc-part-label="Series #${i + 1} Name" data-sc-editable="text">${escapeHtml(sr.name)}</strong>
+          <p data-sc-part="series[${i}].annotation" data-sc-part-label="Series #${i + 1} Note" data-sc-editable="text" style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(sr.annotation || `Latest: ${fmt(sr.values[sr.values.length - 1] ?? 0)}`)}</p>
         </div>`,
       )
       .join('');
@@ -307,9 +307,9 @@ export function renderChartWidget(
 
     const steps = slices
       .map(
-        (sl) => `<div class="sc-ch-card sc-step" data-sc-step="${sl.i}" data-sc-widget="${ctx.widgetId}" data-active="${sl.i === 0 ? 'true' : 'false'}">
-          <strong>${escapeHtml(sl.d.label)} — ${escapeHtml(fmt(sl.d.value))} (${sl.pct}%)</strong>
-          ${sl.d.note ? `<p style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(sl.d.note)}</p>` : ''}
+        (sl) => `<div class="sc-ch-card sc-step" data-sc-step="${sl.i}" data-sc-widget="${ctx.widgetId}" data-sc-part="data[${sl.i}]" data-sc-part-label="${escapeAttr(sl.d.label)}" data-active="${sl.i === 0 ? 'true' : 'false'}">
+          <strong data-sc-part="data[${sl.i}].label" data-sc-part-label="Slice #${sl.i + 1} Label" data-sc-editable="text">${escapeHtml(sl.d.label)}</strong> — <span>${escapeHtml(fmt(sl.d.value))} (${sl.pct}%)</span>
+          ${sl.d.note ? `<p data-sc-part="data[${sl.i}].note" data-sc-part-label="Slice #${sl.i + 1} Note" data-sc-editable="text" style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(sl.d.note)}</p>` : ''}
         </div>`,
       )
       .join('');
@@ -346,9 +346,9 @@ export function renderChartWidget(
     </div>`;
     const steps = periods
       .map(
-        (p, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
-          <strong>${escapeHtml(p.period)}</strong>
-          <p style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(p.note || `Leader: ${p.items[0]?.label ?? ''}`)}</p>
+        (p, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="periods[${i}]" data-sc-part-label="${escapeAttr(p.period)}" data-active="${i === 0 ? 'true' : 'false'}">
+          <strong data-sc-part="periods[${i}].period" data-sc-part-label="Period #${i + 1}" data-sc-editable="text">${escapeHtml(p.period)}</strong>
+          <p data-sc-part="periods[${i}].note" data-sc-part-label="Period #${i + 1} Note" data-sc-editable="text" style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(p.note || `Leader: ${p.items[0]?.label ?? ''}`)}</p>
         </div>`,
       )
       .join('');
@@ -395,9 +395,9 @@ export function renderChartWidget(
     </svg>`;
     const steps = periods
       .map(
-        (p, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
-          <strong>${escapeHtml(p.period)}</strong>
-          <p style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(p.note || '')}</p>
+        (p, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="periods[${i}]" data-sc-part-label="${escapeAttr(p.period)}" data-active="${i === 0 ? 'true' : 'false'}">
+          <strong data-sc-part="periods[${i}].period" data-sc-part-label="Period #${i + 1}" data-sc-editable="text">${escapeHtml(p.period)}</strong>
+          <p data-sc-part="periods[${i}].note" data-sc-part-label="Period #${i + 1} Note" data-sc-editable="text" style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(p.note || '')}</p>
         </div>`,
       )
       .join('');
@@ -434,9 +434,9 @@ export function renderChartWidget(
     </div>`;
     const steps = rows
       .map(
-        (r, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
-          <strong>${escapeHtml(r.label)}</strong>
-          <p style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(r.note || '')}</p>
+        (r, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="rows[${i}]" data-sc-part-label="${escapeAttr(r.label)}" data-active="${i === 0 ? 'true' : 'false'}">
+          <strong data-sc-part="rows[${i}].label" data-sc-part-label="Row #${i + 1} Label" data-sc-editable="text">${escapeHtml(r.label)}</strong>
+          <p data-sc-part="rows[${i}].note" data-sc-part-label="Row #${i + 1} Note" data-sc-editable="text" style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(r.note || '')}</p>
         </div>`,
       )
       .join('');
@@ -477,9 +477,9 @@ export function renderChartWidget(
     </svg>`;
     const steps = series
       .map(
-        (sr, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
-          <strong>${escapeHtml(sr.name)}</strong>
-          <p style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(sr.annotation || '')}</p>
+        (sr, i) => `<div class="sc-ch-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="series[${i}]" data-sc-part-label="${escapeAttr(sr.name)}" data-active="${i === 0 ? 'true' : 'false'}">
+          <strong data-sc-part="series[${i}].name" data-sc-part-label="Segment #${i + 1}" data-sc-editable="text">${escapeHtml(sr.name)}</strong>
+          <p data-sc-part="series[${i}].annotation" data-sc-part-label="Segment #${i + 1} Note" data-sc-editable="text" style="margin:0.35rem 0 0;color:var(--sc-w-muted)">${escapeHtml(sr.annotation || '')}</p>
         </div>`,
       )
       .join('');

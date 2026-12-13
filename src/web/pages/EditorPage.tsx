@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api.ts';
-import type { Page, Section, Story, Template, WidgetDefinition, WidgetType } from '../../core/types.ts';
+import type { Page, PartStyle, Section, Story, Template, WidgetDefinition, WidgetType } from '../../core/types.ts';
 import { checkTokenContrast, SUPPORTED_FONTS } from '../../core/theme.ts';
 import { CREDIT_COSTS } from '../../core/pricing.ts';
 import type { ScenePlan } from '../../core/generation.ts';
@@ -14,6 +14,17 @@ import {
   type ChangeMeta,
   type HistoryEntry,
 } from '../../core/editor-history.ts';
+import {
+  deleteArrayPart,
+  findImageListProp,
+  formatPartLabel,
+  getParentPartPath,
+  getPartValue,
+  moveArrayPart,
+  parsePartPath,
+  reorderArrayPartRelative,
+  setPartValue,
+} from '../../core/subparts.ts';
 
 type Props = {
   storyId?: string;
@@ -72,6 +83,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [selectedSecId, setSelectedSecId] = useState<string>('');
   const [selectedSubPart, setSelectedSubPart] = useState<string | null>(null);
   const [confirmDeleteSecId, setConfirmDeleteSecId] = useState<string | null>(null);
+  const [confirmDeletePart, setConfirmDeletePart] = useState<{ sectionId: string; partPath: string } | null>(null);
+  const [dragImageIdx, setDragImageIdx] = useState<number | null>(null);
   const [openHistoryMenuId, setOpenHistoryMenuId] = useState<string | null>(null);
 
   // Original 2-pane left sidebar state
@@ -158,6 +171,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         setRedoHistory([]);
         setSelectedSubPart(null);
         setConfirmDeleteSecId(null);
+        setConfirmDeletePart(null);
         setOpenHistoryMenuId(null);
       })
       .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Failed to load story'));
@@ -168,12 +182,17 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     if (!story || !page) return;
     const t = setTimeout(() => {
       api
-        .renderStory(story.id, page, editorMode === 'edit' ? selectedSecId : undefined)
+        .renderStory(
+          story.id,
+          page,
+          editorMode === 'edit' ? selectedSecId : undefined,
+          editorMode === 'edit' && selectedSecId ? selectedSubPart || '' : undefined,
+        )
         .then((r) => setPreviewHtml(r.html))
         .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Render error'));
     }, 180);
     return () => clearTimeout(t);
-  }, [story?.id, page, editorMode, selectedSecId]);
+  }, [story?.id, page, editorMode, selectedSecId, selectedSubPart]);
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => canvasMsgHandlerRef.current(ev);
@@ -270,7 +289,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     setSelectedSecId('');
     setSelectedSubPart(null);
     setConfirmDeleteSecId(null);
-    iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: '' }, '*');
+    setConfirmDeletePart(null);
+    iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: '', partPath: '' }, '*');
     if (nextPanel) setLeftPanel(nextPanel);
     else if (leftPanel === 'inspector') setLeftPanel('sections');
   };
@@ -279,14 +299,16 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (showTour) setShowTour(false);
+        else if (confirmDeletePart) setConfirmDeletePart(null);
         else if (confirmDeleteSecId) setConfirmDeleteSecId(null);
         else if (openHistoryMenuId) setOpenHistoryMenuId(null);
         else if (showAddModal) setShowAddModal(false);
         else if (editorMode === 'preview') setEditorMode('edit');
         else if (leftPanel === 'add') setLeftPanel('sections');
         else if (selectedSubPart) {
-          setSelectedSubPart(null);
-          iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart' }, '*');
+          const parentPart = getParentPartPath(selectedSubPart);
+          setSelectedSubPart(parentPart);
+          iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart', partPath: parentPart || '' }, '*');
         } else if (selectedSecId) {
           clearSelection();
         }
@@ -301,7 +323,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editorMode, leftPanel, showTour, showAddModal, confirmDeleteSecId, openHistoryMenuId, selectedSubPart, selectedSecId, undoStack, redoStack, chatHistory, redoHistory, page]);
+  }, [editorMode, leftPanel, showTour, showAddModal, confirmDeletePart, confirmDeleteSecId, openHistoryMenuId, selectedSubPart, selectedSecId, undoStack, redoStack, chatHistory, redoHistory, page]);
 
   // ── HOME DASHBOARD (matched 100% to app.scrollytelling.ai/) ─────────────────
   if (!storyId || !story || !page) {
@@ -712,7 +734,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     if (!page) return;
     const def = widgets.find((w) => w.type === widgetType);
     if (!def) return;
-    const targetIdx = afterIndex !== undefined && afterIndex !== null ? afterIndex : page.sections.length - 1;
+    const activeIdx = page.sections.findIndex((s) => s.id === selectedSecId);
+    const targetIdx = afterIndex !== undefined && afterIndex !== null ? afterIndex : activeIdx >= 0 ? activeIdx : page.sections.length - 1;
     const targetSec = page.sections[Math.max(0, targetIdx)];
     const newSec: Section = {
       id: `sec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -793,29 +816,156 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     setEditorNotice(`Deleted ${label}.`);
   };
 
+  const moveSubPartByPath = (sectionId: string, partPath: string, direction: -1 | 1) => {
+    if (!page) return;
+    const sec = page.sections.find((s) => s.id === sectionId);
+    if (!sec) return;
+    const res = moveArrayPart(sec.widget, partPath, direction);
+    if (!res) return;
+    commitPage(
+      { ...page, sections: page.sections.map((s) => (s.id === sectionId ? { ...s, widget: res.instance } : s)) },
+      { label: `Moved ${formatPartLabel(partPath)} ${direction < 0 ? 'up' : 'down'}`, kind: 'move', sectionId },
+    );
+    setSelectedSubPart(res.nextPartPath);
+  };
+
+  const reorderSubPartByTarget = (sectionId: string, fromPart: string, targetPart: string, position: 'before' | 'after') => {
+    if (!page) return;
+    const sec = page.sections.find((s) => s.id === sectionId);
+    if (!sec) return;
+    const res = reorderArrayPartRelative(sec.widget, fromPart, targetPart, position);
+    if (!res) return;
+    commitPage(
+      { ...page, sections: page.sections.map((s) => (s.id === sectionId ? { ...s, widget: res.instance } : s)) },
+      { label: `Reordered ${formatPartLabel(fromPart)}`, kind: 'move', sectionId },
+    );
+    setSelectedSubPart(res.nextPartPath);
+  };
+
+  const deleteSubPartConfirmed = (sectionId: string, partPath: string) => {
+    if (!page) return;
+    const sec = page.sections.find((s) => s.id === sectionId);
+    const def = sec ? widgets.find((w) => w.type === sec.widget.type) : undefined;
+    if (!sec || !def) return;
+    const res = deleteArrayPart(sec.widget, def.schema, partPath);
+    setConfirmDeletePart(null);
+    if (res.error || !res.instance) {
+      setEditorNotice(res.error || 'Could not remove item.');
+      return;
+    }
+    const label = formatPartLabel(partPath);
+    commitPage(
+      { ...page, sections: page.sections.map((s) => (s.id === sectionId ? { ...s, widget: res.instance! } : s)) },
+      { label: `Removed ${label}`, kind: 'delete', sectionId },
+    );
+    setSelectedSubPart(null);
+    setEditorNotice(`Removed ${label}.`);
+  };
+
+  const updateSectionPartText = (sectionId: string, partPath: string, nextText: string) => {
+    if (!page) return;
+    const sec = page.sections.find((s) => s.id === sectionId);
+    if (!sec) return;
+    const nextProps = setPartValue(sec.widget.props, partPath, nextText);
+    if (!nextProps) return;
+    commitPage(
+      {
+        ...page,
+        sections: page.sections.map((s) => (s.id === sectionId ? { ...s, widget: { ...s.widget, props: nextProps } } : s)),
+      },
+      {
+        label: `Edited ${formatPartLabel(partPath)}`,
+        detail: nextText.slice(0, 60),
+        kind: 'edit',
+        sectionId,
+        controlKey: `sec:${sectionId}:part:${partPath}:text`,
+      },
+    );
+  };
+
+  const updatePartStyle = (sectionId: string, partPath: string, patch: Partial<PartStyle>, styleLabel: string) => {
+    if (!page) return;
+    const sec = page.sections.find((s) => s.id === sectionId);
+    if (!sec) return;
+    const cur = sec.widget.partStyles?.[partPath] ?? {};
+    const merged: PartStyle = { ...cur, ...patch };
+    for (const k of Object.keys(merged) as Array<keyof PartStyle>) {
+      if (merged[k] === undefined) delete merged[k];
+    }
+    const nextPartStyles = { ...(sec.widget.partStyles ?? {}) };
+    if (Object.keys(merged).length) nextPartStyles[partPath] = merged;
+    else delete nextPartStyles[partPath];
+    commitPage(
+      {
+        ...page,
+        sections: page.sections.map((s) =>
+          s.id === sectionId
+            ? { ...s, widget: { ...s.widget, partStyles: Object.keys(nextPartStyles).length ? nextPartStyles : undefined } }
+            : s,
+        ),
+      },
+      {
+        label: `Styled ${formatPartLabel(partPath)}`,
+        detail: styleLabel,
+        kind: 'style',
+        sectionId,
+        controlKey: `sec:${sectionId}:part:${partPath}:style:${styleLabel}`,
+      },
+    );
+  };
+
   canvasMsgHandlerRef.current = (ev: MessageEvent) => {
     if (!ev.data || typeof ev.data !== 'object') return;
     const msg = ev.data as {
       type?: string;
       sectionId?: string;
-      subPartLabel?: string | null;
+      partPath?: string | null;
+      text?: string;
       direction?: number;
       fromSectionId?: string;
       targetSectionId?: string;
+      fromPart?: string;
+      targetPart?: string;
       position?: 'before' | 'after';
     };
     if (msg.type === 'sc:select-section' && typeof msg.sectionId === 'string') {
       setSelectedSecId(msg.sectionId);
-      setSelectedSubPart(typeof msg.subPartLabel === 'string' ? msg.subPartLabel : null);
+      setSelectedSubPart(typeof msg.partPath === 'string' && msg.partPath ? msg.partPath : null);
       setConfirmDeleteSecId(null);
+      setConfirmDeletePart(null);
+      setInspectorMode('widget');
+      if (leftPanel !== 'chat') setLeftPanel('inspector');
+    } else if (msg.type === 'sc:select-parent-widget') {
+      setSelectedSubPart(null);
+      setConfirmDeletePart(null);
       if (leftPanel !== 'chat') setLeftPanel('inspector');
     } else if (msg.type === 'sc:clear-selection') {
       clearSelection(leftPanel === 'inspector' ? 'sections' : undefined);
     } else if (msg.type === 'sc:move-section' && typeof msg.sectionId === 'string') {
       moveSectionById(msg.sectionId, msg.direction === -1 ? -1 : 1);
+    } else if (msg.type === 'sc:move-part' && typeof msg.sectionId === 'string' && typeof msg.partPath === 'string') {
+      moveSubPartByPath(msg.sectionId, msg.partPath, msg.direction === -1 ? -1 : 1);
+    } else if (
+      msg.type === 'sc:reorder-part' &&
+      typeof msg.sectionId === 'string' &&
+      typeof msg.fromPart === 'string' &&
+      typeof msg.targetPart === 'string' &&
+      (msg.position === 'before' || msg.position === 'after')
+    ) {
+      reorderSubPartByTarget(msg.sectionId, msg.fromPart, msg.targetPart, msg.position);
+    } else if (
+      msg.type === 'sc:edit-part-text' &&
+      typeof msg.sectionId === 'string' &&
+      typeof msg.partPath === 'string' &&
+      typeof msg.text === 'string'
+    ) {
+      updateSectionPartText(msg.sectionId, msg.partPath, msg.text);
     } else if (msg.type === 'sc:request-delete-section' && typeof msg.sectionId === 'string') {
       setSelectedSecId(msg.sectionId);
       setConfirmDeleteSecId(msg.sectionId);
+    } else if (msg.type === 'sc:request-delete-part' && typeof msg.sectionId === 'string' && typeof msg.partPath === 'string') {
+      setSelectedSecId(msg.sectionId);
+      setConfirmDeletePart({ sectionId: msg.sectionId, partPath: msg.partPath });
     } else if (
       msg.type === 'sc:reorder-section' &&
       typeof msg.fromSectionId === 'string' &&
@@ -843,34 +993,66 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
   const renderSelectedToolbar = () => {
     if (!selectedSec || !selectedDef) return null;
+    const parsedPart = selectedSubPart ? parsePartPath(selectedSubPart) : null;
+    const parentItemPath = getParentPartPath(selectedSubPart);
+    const partIsItem = parsedPart?.kind === 'item';
+    const itemArrayLength =
+      partIsItem && parsedPart
+        ? (Array.isArray(selectedSec.widget.props[parsedPart.arrayKey])
+            ? (selectedSec.widget.props[parsedPart.arrayKey] as unknown[]).length
+            : 0)
+        : 0;
+
     return (
       <div style={{ background: 'var(--surface)', border: '1px solid #3b82f688', borderRadius: 10, padding: '0.5rem 0.65rem', display: 'grid', gap: '0.45rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', fontSize: '0.75rem', flexWrap: 'wrap' }}>
             <button
               className="btn btn-sm"
-              style={{ padding: '0.12rem 0.4rem', fontSize: '0.7rem' }}
-              title="Clear selection"
-              onClick={() => clearSelection()}
+              style={{ padding: '0.12rem 0.4rem', fontSize: '0.68rem' }}
+              title="Select parent SECTION"
+              onClick={() => {
+                setSelectedSubPart(null);
+                setInspectorMode('section');
+                iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart', partPath: '' }, '*');
+              }}
             >
-              Story
+              SECTION
             </button>
             <span className="muted">&#8250;</span>
             <button
               className="btn btn-sm"
-              style={{ padding: '0.12rem 0.45rem', fontSize: '0.7rem', color: '#93c5fd', borderColor: '#3b82f666' }}
-              title="Select whole element"
+              style={{ padding: '0.12rem 0.45rem', fontSize: '0.7rem', color: !selectedSubPart ? '#ffffff' : '#93c5fd', borderColor: '#3b82f666' }}
+              title="Select whole widget"
               onClick={() => {
                 setSelectedSubPart(null);
-                iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart' }, '*');
+                setInspectorMode('widget');
+                iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart', partPath: '' }, '*');
               }}
             >
               {selectedDef.name}
             </button>
+            {selectedSubPart && parentItemPath && (
+              <>
+                <span className="muted">&#8250;</span>
+                <button
+                  className="btn btn-sm"
+                  style={{ padding: '0.12rem 0.42rem', fontSize: '0.68rem', color: '#93c5fd' }}
+                  onClick={() => {
+                    setSelectedSubPart(parentItemPath);
+                    iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart', partPath: parentItemPath }, '*');
+                  }}
+                >
+                  {formatPartLabel(parentItemPath)}
+                </button>
+              </>
+            )}
             {selectedSubPart && (
               <>
                 <span className="muted">&#8250;</span>
-                <span className="pill" style={{ fontSize: '0.68rem', borderColor: '#3b82f6', color: '#bfdbfe' }}>{selectedSubPart}</span>
+                <span className="pill" style={{ fontSize: '0.68rem', borderColor: '#3b82f6', color: '#bfdbfe' }}>
+                  {formatPartLabel(selectedSubPart)}
+                </span>
               </>
             )}
           </div>
@@ -883,28 +1065,58 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             ?
           </button>
         </div>
+
+        {/* Part of ... strip with Select widget button */}
+        {selectedSubPart && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', background: 'rgba(59, 130, 246, 0.12)', border: '1px solid rgba(59, 130, 246, 0.35)', borderRadius: 7, padding: '0.3rem 0.5rem', fontSize: '0.72rem' }}>
+            <span style={{ color: '#bfdbfe', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              Part of <strong>{selectedDef.name}</strong>
+            </span>
+            <button
+              className="btn btn-sm"
+              style={{ padding: '0.12rem 0.45rem', fontSize: '0.69rem', background: '#3b82f6', borderColor: '#3b82f6', color: '#fff' }}
+              onClick={() => {
+                setSelectedSubPart(null);
+                setInspectorMode('widget');
+                iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart', partPath: '' }, '*');
+              }}
+            >
+              Select widget
+            </button>
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: '0.25rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             className="btn btn-sm"
-            disabled={selectedIdx <= 0}
-            title="Move element up"
-            onClick={() => moveSectionById(selectedSec.id, -1)}
+            disabled={partIsItem && parsedPart ? parsedPart.index <= 0 : selectedIdx <= 0}
+            title={partIsItem ? 'Move item up' : 'Move element up'}
+            onClick={() => {
+              if (partIsItem && selectedSubPart) moveSubPartByPath(selectedSec.id, selectedSubPart, -1);
+              else moveSectionById(selectedSec.id, -1);
+            }}
           >
             &#8593;
           </button>
           <button
             className="btn btn-sm"
-            disabled={selectedIdx >= page.sections.length - 1}
-            title="Move element down"
-            onClick={() => moveSectionById(selectedSec.id, 1)}
+            disabled={partIsItem && parsedPart ? parsedPart.index >= itemArrayLength - 1 : selectedIdx >= page.sections.length - 1}
+            title={partIsItem ? 'Move item down' : 'Move element down'}
+            onClick={() => {
+              if (partIsItem && selectedSubPart) moveSubPartByPath(selectedSec.id, selectedSubPart, 1);
+              else moveSectionById(selectedSec.id, 1);
+            }}
           >
             &#8595;
           </button>
           <button
             className="btn btn-sm btn-danger"
-            disabled={page.sections.length <= 1}
-            title="Delete element"
-            onClick={() => setConfirmDeleteSecId(selectedSec.id)}
+            disabled={partIsItem ? itemArrayLength <= 1 : page.sections.length <= 1}
+            title={partIsItem ? 'Delete item' : 'Delete element'}
+            onClick={() => {
+              if (partIsItem && selectedSubPart) setConfirmDeletePart({ sectionId: selectedSec.id, partPath: selectedSubPart });
+              else setConfirmDeleteSecId(selectedSec.id);
+            }}
           >
             Delete
           </button>
@@ -1026,7 +1238,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     const targetName = inspectorMode === 'section'
       ? 'Section'
       : selectedSubPart
-        ? `${selectedDef.name} (${selectedSubPart})`
+        ? formatPartLabel(selectedSubPart)
         : selectedDef.name;
 
     return (
@@ -1037,7 +1249,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         <div style={{ display: 'flex', gap: '0.35rem' }}>
           <input
             className="input"
-            placeholder="Make headline punchier..."
+            placeholder={selectedSubPart ? 'e.g. Make this gold, round corners...' : 'Make headline punchier...'}
             value={aiPromptText}
             onChange={(e) => setAiPromptText(e.target.value)}
           />
@@ -1046,11 +1258,15 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             disabled={balance < CREDIT_COSTS.aiRewrite || !aiPromptText.trim()}
             onClick={async () => {
               const promptUsed = aiPromptText;
-              const res = await api.aiAction(story.id, selectedSec.id, 'custom_prompt', { prompt: promptUsed });
+              const scopedPart = inspectorMode === 'widget' && selectedSubPart ? selectedSubPart : undefined;
+              const res = await api.aiAction(story.id, selectedSec.id, 'custom_prompt', {
+                prompt: promptUsed,
+                ...(scopedPart ? { partPath: scopedPart } : {}),
+              });
               onBalanceChange(res.balance);
               setStory(res.story);
               commitPage(res.story.page, {
-                label: `AI edited ${selectedDef.name}`,
+                label: `AI edited ${targetName}`,
                 detail: promptUsed.slice(0, 70),
                 kind: 'ai',
                 sectionId: selectedSec.id,
@@ -1068,11 +1284,12 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
               className="btn btn-sm"
               disabled={balance < CREDIT_COSTS.aiRewrite}
               onClick={async () => {
-                const res = await api.aiAction(story.id, selectedSec.id, act);
+                const scopedPart = inspectorMode === 'widget' && selectedSubPart ? selectedSubPart : undefined;
+                const res = await api.aiAction(story.id, selectedSec.id, act, scopedPart ? { partPath: scopedPart } : undefined);
                 onBalanceChange(res.balance);
                 setStory(res.story);
                 commitPage(res.story.page, {
-                  label: `AI ${act}: ${selectedDef.name}`,
+                  label: `AI ${act}: ${targetName}`,
                   kind: 'ai',
                   sectionId: selectedSec.id,
                 });
@@ -1083,6 +1300,351 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
           ))}
         </div>
       </div>
+    );
+  };
+
+  const renderPartCustomizePanel = () => {
+    if (!selectedSec || !selectedDef || !selectedSubPart) return null;
+    const partValue = getPartValue(selectedSec.widget.props, selectedSubPart);
+    const partStyle = selectedSec.widget.partStyles?.[selectedSubPart] ?? {};
+    const parsed = parsePartPath(selectedSubPart);
+    const isImageKey =
+      selectedSubPart.endsWith('imageUrl') ||
+      selectedSubPart.endsWith('posterUrl') ||
+      selectedSubPart.endsWith('backgroundUrl');
+    const objItem = partValue && typeof partValue === 'object' && !Array.isArray(partValue) ? (partValue as Record<string, unknown>) : null;
+
+    return (
+      <div style={{ display: 'grid', gap: '0.65rem' }}>
+        {typeof partValue === 'string' && !isImageKey && (
+          <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+            <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Content</summary>
+            <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+              <textarea
+                className="textarea"
+                rows={partValue.length > 75 ? 4 : 2}
+                value={partValue}
+                onChange={(e) => updateSectionPartText(selectedSec.id, selectedSubPart, e.target.value)}
+              />
+              <span className="muted" style={{ fontSize: '0.7rem' }}>Edits update the canvas live. Double-click text on the canvas to edit inline.</span>
+            </div>
+          </details>
+        )}
+
+        {isImageKey && typeof partValue === 'string' && (
+          <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+            <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Image Source</summary>
+            <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+              <input
+                className="input"
+                value={partValue}
+                placeholder="https://..."
+                onChange={(e) => updateSectionPartText(selectedSec.id, selectedSubPart, e.target.value)}
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.35rem' }}>
+                {allMedia.slice(0, 6).map((m, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: 2, overflow: 'hidden', borderRadius: 6 }}
+                    title={`Use ${m.label}`}
+                    onClick={() => updateSectionPartText(selectedSec.id, selectedSubPart, m.url)}
+                  >
+                    <img src={m.preview} alt={m.label} style={{ width: '100%', height: 40, objectFit: 'cover', display: 'block', borderRadius: 4 }} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </details>
+        )}
+
+        {objItem && parsed?.kind === 'item' && (
+          <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+            <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Item Content</summary>
+            <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+              {Object.entries(objItem)
+                .filter(([, val]) => typeof val === 'string')
+                .map(([fk, fv]) => {
+                  const childPath = `${parsed.arrayKey}[${parsed.index}].${fk}`;
+                  const isImgField = fk.toLowerCase().includes('image');
+                  return (
+                    <div key={fk} style={{ display: 'grid', gap: '0.2rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <label className="label" style={{ margin: 0 }}>{fk}</label>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '0.08rem 0.35rem', fontSize: '0.66rem' }}
+                          onClick={() => {
+                            setSelectedSubPart(childPath);
+                            iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: selectedSec.id, partPath: childPath }, '*');
+                          }}
+                        >
+                          Focus part
+                        </button>
+                      </div>
+                      {String(fv).length > 75 && !isImgField ? (
+                        <textarea
+                          className="textarea"
+                          rows={2}
+                          value={String(fv)}
+                          onChange={(e) => updateSectionPartText(selectedSec.id, childPath, e.target.value)}
+                        />
+                      ) : (
+                        <input
+                          className="input"
+                          value={String(fv)}
+                          onChange={(e) => updateSectionPartText(selectedSec.id, childPath, e.target.value)}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          </details>
+        )}
+
+        <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Typography</summary>
+          <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <div>
+              <label className="label">Size ({partStyle.fontSize ?? 'inherit'}{partStyle.fontSize ? 'px' : ''})</label>
+              <input
+                type="range"
+                min={12}
+                max={72}
+                value={partStyle.fontSize ?? 20}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { fontSize: Number(e.target.value) }, 'size')}
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+              <select
+                className="select"
+                value={partStyle.fontWeight || '600'}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { fontWeight: e.target.value as PartStyle['fontWeight'] }, 'weight')}
+              >
+                <option value="400">Regular</option>
+                <option value="500">Medium</option>
+                <option value="600">Semibold</option>
+                <option value="700">Bold</option>
+                <option value="800">Extra Bold</option>
+              </select>
+              <select
+                className="select"
+                value={partStyle.textAlign || 'left'}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { textAlign: e.target.value as PartStyle['textAlign'] }, 'align')}
+              >
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem' }}>
+              <input
+                type="checkbox"
+                checked={partStyle.fontStyle === 'italic'}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { fontStyle: e.target.checked ? 'italic' : 'normal' }, 'italic')}
+              />
+              Italic
+            </label>
+          </div>
+        </details>
+
+        <details open style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Colors</summary>
+          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+              <label className="label" style={{ margin: 0, width: 68 }}>Text</label>
+              <input
+                type="color"
+                value={partStyle.color && partStyle.color.startsWith('#') ? partStyle.color : page.design.textColor}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { color: e.target.value }, 'color')}
+              />
+              <input
+                className="input"
+                style={{ padding: '0.25rem 0.45rem' }}
+                placeholder="#ffffff"
+                value={partStyle.color || ''}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { color: e.target.value || undefined }, 'color')}
+              />
+            </div>
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+              <label className="label" style={{ margin: 0, width: 68 }}>Background</label>
+              <input
+                type="color"
+                value={partStyle.backgroundColor && partStyle.backgroundColor.startsWith('#') ? partStyle.backgroundColor : page.design.backgroundColor}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { backgroundColor: e.target.value }, 'bg')}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, { backgroundColor: 'transparent' }, 'bg')}
+              >
+                None
+              </button>
+            </div>
+          </div>
+        </details>
+
+        <details style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Spacing &amp; Border</summary>
+          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
+            <label className="label" style={{ margin: 0 }}>Padding ({partStyle.padding ?? 0}px)</label>
+            <input
+              type="range"
+              min={0}
+              max={48}
+              value={partStyle.padding ?? 0}
+              onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { padding: Number(e.target.value) }, 'padding')}
+            />
+            <label className="label" style={{ margin: 0 }}>Corner radius ({partStyle.borderRadius ?? 0}px)</label>
+            <input
+              type="range"
+              min={0}
+              max={32}
+              value={partStyle.borderRadius ?? 0}
+              onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { borderRadius: Number(e.target.value) }, 'radius')}
+            />
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+              <label className="label" style={{ margin: 0 }}>Border</label>
+              <input
+                type="range"
+                min={0}
+                max={6}
+                value={partStyle.borderWidth ?? 0}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { borderWidth: Number(e.target.value), borderColor: partStyle.borderColor || '#3b82f6' }, 'border')}
+              />
+              <input
+                type="color"
+                value={partStyle.borderColor && partStyle.borderColor.startsWith('#') ? partStyle.borderColor : '#3b82f6'}
+                onChange={(e) => updatePartStyle(selectedSec.id, selectedSubPart, { borderColor: e.target.value, borderWidth: Math.max(1, partStyle.borderWidth ?? 1) }, 'borderColor')}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => updatePartStyle(selectedSec.id, selectedSubPart, {
+                color: undefined,
+                backgroundColor: undefined,
+                fontSize: undefined,
+                fontWeight: undefined,
+                fontStyle: undefined,
+                textAlign: undefined,
+                padding: undefined,
+                borderRadius: undefined,
+                borderColor: undefined,
+                borderWidth: undefined,
+              }, 'reset')}
+            >
+              Reset part styles
+            </button>
+          </div>
+        </details>
+      </div>
+    );
+  };
+
+  const renderImagesListCard = () => {
+    if (!selectedSec || !selectedDef) return null;
+    const imgInfo = findImageListProp(selectedDef.schema);
+    if (!imgInfo) return null;
+    const rawList = Array.isArray(selectedSec.widget.props[imgInfo.arrayKey])
+      ? (selectedSec.widget.props[imgInfo.arrayKey] as Array<Record<string, unknown>>)
+      : [];
+
+    return (
+      <details open style={{ background: 'var(--surface)', padding: '0.6rem 0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+        <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>Images ({rawList.length}/{imgInfo.maxItems})</summary>
+        <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.55rem' }}>
+          {rawList.map((it, idx) => {
+            const itemPath = `${imgInfo.arrayKey}[${idx}]`;
+            const thumb = typeof it.imageUrl === 'string' && it.imageUrl ? it.imageUrl : allMedia[idx % allMedia.length]?.preview;
+            return (
+              <div
+                key={idx}
+                draggable
+                onDragStart={() => setDragImageIdx(idx)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragImageIdx !== null && dragImageIdx !== idx) {
+                    const pos = dragImageIdx < idx ? 'after' : 'before';
+                    reorderSubPartByTarget(selectedSec.id, `${imgInfo.arrayKey}[${dragImageIdx}]`, itemPath, pos);
+                  }
+                  setDragImageIdx(null);
+                }}
+                onClick={() => {
+                  setSelectedSubPart(itemPath);
+                  iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: selectedSec.id, partPath: itemPath }, '*');
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.35rem',
+                  borderRadius: 8,
+                  border: `1px solid ${selectedSubPart === itemPath ? '#3b82f6' : 'var(--border)'}`,
+                  background: 'var(--bg)',
+                  cursor: 'pointer',
+                }}
+              >
+                <span className="muted" style={{ cursor: 'grab', fontSize: '0.78rem' }} title="Drag thumbnail">&#8942;&#8942;</span>
+                {thumb && <img src={thumb} alt={String(it.title || `Image ${idx + 1}`)} style={{ width: 42, height: 34, objectFit: 'cover', borderRadius: 5, flexShrink: 0 }} />}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {String(it.title || it.caption || `Image #${idx + 1}`)}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.2rem' }} onClick={(e) => e.stopPropagation()}>
+                  <button className="btn btn-sm" style={{ padding: '0.1rem 0.3rem' }} disabled={idx === 0} onClick={() => moveSubPartByPath(selectedSec.id, itemPath, -1)}>&#8593;</button>
+                  <button className="btn btn-sm" style={{ padding: '0.1rem 0.3rem' }} disabled={idx >= rawList.length - 1} onClick={() => moveSubPartByPath(selectedSec.id, itemPath, 1)}>&#8595;</button>
+                  <button
+                    className="btn btn-sm btn-danger"
+                    style={{ padding: '0.1rem 0.35rem' }}
+                    disabled={rawList.length <= imgInfo.minItems}
+                    onClick={() => setConfirmDeletePart({ sectionId: selectedSec.id, partPath: itemPath })}
+                  >
+                    &times;
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={rawList.length >= imgInfo.maxItems}
+            onClick={() => {
+              const newItem: Record<string, unknown> = {};
+              const sampleImg = allMedia[rawList.length % allMedia.length]?.url || 'https://images.scrollcraft.local/sample-1.svg';
+              for (const [fk, fs] of Object.entries(imgInfo.itemFields)) {
+                if (fk === 'imageUrl') newItem[fk] = sampleImg;
+                else if (fk === 'title') newItem[fk] = `Scene ${rawList.length + 1}`;
+                else if (fk === 'body') newItem[fk] = 'Add editorial caption copy.';
+                else if (fk === 'caption') newItem[fk] = `Plate ${rawList.length + 1}`;
+                else if (fk === 'date') newItem[fk] = '2026';
+                else if (fk === 'handle') newItem[fk] = `product-${rawList.length + 1}`;
+                else if (fk === 'price') newItem[fk] = '$49';
+                else if (fs.format === 'uri') newItem[fk] = sampleImg;
+                else newItem[fk] = 'Highlight';
+              }
+              const nextArr = [...rawList, newItem];
+              const nextSecs = page.sections.map((s) =>
+                s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: { ...s.widget.props, [imgInfo.arrayKey]: nextArr } } } : s,
+              );
+              const addedPath = `${imgInfo.arrayKey}[${rawList.length}]`;
+              commitPage(
+                { ...page, sections: nextSecs },
+                { label: `Added ${formatPartLabel(addedPath)}`, kind: 'add', sectionId: selectedSec.id },
+              );
+              setSelectedSubPart(addedPath);
+            }}
+          >
+            + Add image
+          </button>
+        </div>
+      </details>
     );
   };
 
@@ -1175,6 +1737,15 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   </div>
                 );
               })()}
+              {confirmDeletePart && (
+                <div className="err-box" style={{ marginBottom: '0.75rem', display: 'grid', gap: '0.45rem' }}>
+                  <span>Remove <strong>{formatPartLabel(confirmDeletePart.partPath)}</strong>?</span>
+                  <div style={{ display: 'flex', gap: '0.35rem' }}>
+                    <button className="btn btn-sm btn-danger" onClick={() => deleteSubPartConfirmed(confirmDeletePart.sectionId, confirmDeletePart.partPath)}>Confirm Remove</button>
+                    <button className="btn btn-sm" onClick={() => setConfirmDeletePart(null)}>Cancel</button>
+                  </div>
+                </div>
+              )}
 
               {/* Sidebar primary mode bar: Sections · Customize · Chat */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.25rem', marginBottom: '0.75rem', background: 'var(--surface)', padding: 3, borderRadius: 9, border: '1px solid var(--border)' }}>
@@ -1661,8 +2232,12 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                         </div>
                       </details>
                     </div>
+                  ) : selectedSubPart ? (
+                    renderPartCustomizePanel()
                   ) : (
                     <>
+                      {renderImagesListCard()}
+
                       {/* Section-level Theme Override */}
                       <details style={{ background: 'var(--surface)', padding: '0.6rem 0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
                         <summary style={{ cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}>Colors Override</summary>

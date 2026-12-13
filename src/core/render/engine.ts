@@ -19,6 +19,7 @@ export type RenderOptions = {
   canonicalUrl?: string;
   oEmbedUrl?: string;
   editorSelectedSectionId?: string;
+  editorSelectedPart?: string;
 };
 
 function renderWidgetBody(
@@ -29,7 +30,10 @@ function renderWidgetBody(
   layout?: import('../types.ts').SectionLayout,
 ): { scope: string; css: string; html: string } {
   const resolved = resolveThemeCascade(tokens, instance);
-  const scope = `sc-w-${deterministicHash({ type: instance.type, props: instance.props, theme: resolved }, 8)}`;
+  const scopeInput = instance.partStyles && Object.keys(instance.partStyles).length
+    ? { type: instance.type, props: instance.props, theme: resolved, partStyles: instance.partStyles }
+    : { type: instance.type, props: instance.props, theme: resolved };
+  const scope = `sc-w-${deterministicHash(scopeInput, 8)}`;
   const ctx = {
     scope,
     widgetId: sectionId,
@@ -80,13 +84,34 @@ function renderWidgetBody(
     layoutStyles.push(`background:url('${escapeAttr(layout.backgroundImageUrl)}') center/cover no-repeat`);
   }
 
+  const partCss = Object.entries(instance.partStyles ?? {})
+    .map(([partKey, st]) => {
+      const decls: string[] = [];
+      if (st.color) decls.push(`color:${st.color} !important`);
+      if (st.backgroundColor) decls.push(`background-color:${st.backgroundColor} !important`);
+      if (st.fontSize !== undefined) decls.push(`font-size:${st.fontSize}px !important`);
+      if (st.fontWeight) decls.push(`font-weight:${st.fontWeight} !important`);
+      if (st.fontStyle) decls.push(`font-style:${st.fontStyle} !important`);
+      if (st.textAlign) decls.push(`text-align:${st.textAlign} !important`);
+      if (st.padding !== undefined) decls.push(`padding:${st.padding}px !important`);
+      if (st.borderRadius !== undefined) decls.push(`border-radius:${st.borderRadius}px !important`);
+      if (st.borderWidth !== undefined || st.borderColor) {
+        decls.push(`border:${st.borderWidth ?? 1}px solid ${st.borderColor || resolved.borderColor} !important`);
+      }
+      if (!decls.length) return '';
+      const safePart = partKey.replace(/["\\]/g, '');
+      return `[data-sc-scope="${scope}"] [data-sc-part="${safePart}"] { ${decls.join('; ')}; }`;
+    })
+    .filter(Boolean)
+    .join('\n');
+
   const wrappedHtml = `<section id="${escapeAttr(sectionId)}" class="sc-widget" data-sc-scope="${scope}" data-sc-widget="${escapeAttr(sectionId)}" data-sc-widget-type="${escapeAttr(instance.type)}"${layout?.scrollTransition ? ` data-sc-transition="${escapeAttr(layout.scrollTransition)}"` : ''}${layoutStyles.length ? ` style="${layoutStyles.join(';')}"` : ''}>
 ${frag.html}
 </section>`;
 
   return {
     scope,
-    css: `${scopeVars}\n${frag.css}`,
+    css: `${scopeVars}\n${frag.css}${partCss ? `\n${partCss}` : ''}`,
     html: wrappedHtml,
   };
 }
@@ -206,14 +231,28 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
   const canonical = page.settings?.canonicalUrl || opts.canonicalUrl;
 
   const hasSelection = Boolean(opts.editorSelectedSectionId);
+  const selectedPart = opts.editorSelectedPart || '';
   const selectedIdJson = JSON.stringify(opts.editorSelectedSectionId || '').replace(/</g, '\\u003c');
+  const selectedPartJson = JSON.stringify(selectedPart).replace(/</g, '\\u003c');
   const editorOverlayHtml = opts.editorSelectedSectionId !== undefined
     ? `<style>
         [data-sc-widget] { position: relative; cursor: pointer; transition: outline-color 120ms ease; user-select: none; }
         [data-sc-widget] img, [data-sc-widget] a { -webkit-user-drag: none; }
         [data-sc-widget]:hover { outline: 2px dashed rgba(59, 130, 246, 0.72); outline-offset: -2px; }
-        ${hasSelection ? `[data-sc-widget="${escapeAttr(opts.editorSelectedSectionId!)}"] { outline: 2px solid #3b82f6 !important; outline-offset: -2px; }` : ''}
-        .sc-subpart-active { outline: 2px dashed #60a5fa !important; outline-offset: 2px; border-radius: 4px; }
+        [data-sc-part]:hover { outline: 1.5px dashed rgba(96, 165, 250, 0.85); outline-offset: 2px; border-radius: 4px; }
+        ${
+          hasSelection && !selectedPart
+            ? `[data-sc-widget="${escapeAttr(opts.editorSelectedSectionId!)}"] { outline: 2px solid #3b82f6 !important; outline-offset: -2px; }`
+            : ''
+        }
+        ${
+          hasSelection && selectedPart
+            ? `[data-sc-widget="${escapeAttr(opts.editorSelectedSectionId!)}"] { outline: 1.5px dashed rgba(59, 130, 246, 0.55) !important; outline-offset: -2px; }
+               [data-sc-widget="${escapeAttr(opts.editorSelectedSectionId!)}"] [data-sc-part="${escapeAttr(selectedPart)}"] { outline: 2px solid #3b82f6 !important; outline-offset: 2px; border-radius: 4px; }`
+            : ''
+        }
+        .sc-subpart-active { outline: 2px solid #3b82f6 !important; outline-offset: 2px; border-radius: 4px; }
+        [contenteditable="true"] { user-select: text !important; -webkit-user-select: text !important; outline: 2px solid #60a5fa !important; cursor: text !important; }
         #sc-drop-line {
           position: fixed;
           left: 12px;
@@ -226,6 +265,12 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
           display: none;
           box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28);
         }
+        #sc-drop-line.is-subpart {
+          border-top: 2px dashed #60a5fa;
+          background: transparent;
+          height: 0;
+          box-shadow: none;
+        }
         #sc-drop-line::before, #sc-drop-line::after {
           content: "";
           position: absolute;
@@ -237,6 +282,23 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
         }
         #sc-drop-line::before { left: -2px; }
         #sc-drop-line::after { right: -2px; }
+        #sc-parent-widget-tag {
+          position: fixed;
+          z-index: 99999;
+          display: none;
+          align-items: center;
+          gap: 4px;
+          padding: 3px 8px;
+          border-radius: 8px;
+          background: #3b82f6;
+          border: 1px solid #93c5fd;
+          color: #ffffff;
+          font: 600 11px/1.2 Inter, system-ui, -apple-system, sans-serif;
+          box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+          cursor: pointer;
+          pointer-events: auto;
+        }
+        #sc-parent-widget-tag:hover { background: #2563eb; }
         #sc-el-toolbar {
           position: fixed;
           z-index: 99999;
@@ -266,23 +328,37 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
         #sc-el-toolbar button[data-act="delete"]:hover { background: rgba(239, 68, 68, 0.28); border-color: #ef4444; }
       </style>
       <div id="sc-drop-line" aria-hidden="true"></div>
+      <button type="button" id="sc-parent-widget-tag" title="Select whole widget (Esc)">Select widget</button>
       <div id="sc-el-toolbar" role="toolbar" aria-label="Selected element toolbar">
-        <span id="sc-el-label" style="padding:0 4px;color:#93c5fd;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Section</span>
+        <span id="sc-el-label" style="padding:0 4px;color:#93c5fd;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Section</span>
         <span style="opacity:0.45;cursor:grab" title="Drag element up or down">&#8942;&#8942;</span>
-        <button type="button" data-act="up" title="Move element up">&#8593;</button>
-        <button type="button" data-act="down" title="Move element down">&#8595;</button>
-        <button type="button" data-act="delete" title="Delete element">Delete</button>
+        <button type="button" data-act="up" title="Move up">&#8593;</button>
+        <button type="button" data-act="down" title="Move down">&#8595;</button>
+        <button type="button" data-act="delete" title="Delete">Delete</button>
         <button type="button" data-act="clear" title="Clear selection (Esc)">Clear</button>
       </div>
       <script>
         (function() {
           var selId = ${selectedIdJson};
-          var activeSubLabel = '';
+          var selPart = ${selectedPartJson};
+          var COLLECTION_WIDGETS = {
+            'stacking-cards': 1,
+            'stacking-images': 1,
+            'carousel': 1,
+            'slideshow': 1,
+            'bento-grid': 1,
+            'expanding-strip': 1,
+            'split-scroll': 1
+          };
+          var ITEM_PART_RE = /^([a-zA-Z0-9_]+)\\[(\\d+)\\]$/;
           var toolbar = document.getElementById('sc-el-toolbar');
+          var parentTag = document.getElementById('sc-parent-widget-tag');
           var labelEl = document.getElementById('sc-el-label');
           var dropLine = document.getElementById('sc-drop-line');
           var dragSrcId = '';
+          var dragSrcPart = '';
           var dropTarget = null;
+          var dropPartTarget = null;
 
           function findSectionById(id) {
             if (!id) return null;
@@ -293,26 +369,62 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
             return null;
           }
 
+          function findPartEl(sec, partPath) {
+            if (!sec || !partPath) return null;
+            var list = sec.querySelectorAll('[data-sc-part]');
+            for (var i = 0; i < list.length; i++) {
+              if (list[i].getAttribute('data-sc-part') === partPath) return list[i];
+            }
+            return null;
+          }
+
+          function isItemArrayPart(partPath) {
+            return Boolean(partPath && ITEM_PART_RE.test(partPath));
+          }
+
           function clearSubPartHighlight() {
-            activeSubLabel = '';
+            selPart = '';
             var prev = document.querySelectorAll('.sc-subpart-active');
             for (var i = 0; i < prev.length; i++) prev[i].classList.remove('sc-subpart-active');
           }
 
-          function positionToolbar(subLabelOverride) {
-            if (typeof subLabelOverride === 'string') activeSubLabel = subLabelOverride;
+          function positionToolbar() {
             if (!toolbar) return;
-            if (!selId) { toolbar.style.display = 'none'; return; }
+            if (!selId) {
+              toolbar.style.display = 'none';
+              if (parentTag) parentTag.style.display = 'none';
+              return;
+            }
             var sec = findSectionById(selId);
-            if (!sec) { toolbar.style.display = 'none'; return; }
-            var rect = sec.getBoundingClientRect();
-            if (rect.bottom < 0 || rect.top > window.innerHeight) { toolbar.style.display = 'none'; return; }
-            var typeLabel = (sec.getAttribute('data-sc-widget-type') || 'Section').replace(/-/g, ' ');
-            if (labelEl) labelEl.textContent = activeSubLabel ? typeLabel + ' › ' + activeSubLabel : typeLabel;
-            toolbar.style.display = 'flex';
-            var top = Math.max(8, Math.min(window.innerHeight - 38, rect.top + 8));
-            toolbar.style.top = top + 'px';
-            toolbar.style.right = '12px';
+            if (!sec) {
+              toolbar.style.display = 'none';
+              if (parentTag) parentTag.style.display = 'none';
+              return;
+            }
+            var secRect = sec.getBoundingClientRect();
+            var targetEl = selPart ? findPartEl(sec, selPart) : null;
+            var anchorRect = targetEl ? targetEl.getBoundingClientRect() : secRect;
+            if (anchorRect.bottom < 0 || anchorRect.top > window.innerHeight) {
+              toolbar.style.display = 'none';
+            } else {
+              var typeLabel = (sec.getAttribute('data-sc-widget-type') || 'Section').replace(/-/g, ' ');
+              var partDisplay = selPart ? (targetEl && targetEl.getAttribute('data-sc-part-label')) || selPart : '';
+              if (labelEl) labelEl.textContent = partDisplay ? partDisplay : typeLabel;
+              toolbar.style.display = 'flex';
+              var top = Math.max(8, Math.min(window.innerHeight - 38, anchorRect.top + 8));
+              toolbar.style.top = top + 'px';
+              toolbar.style.right = '12px';
+            }
+            if (parentTag) {
+              if (selPart && secRect.bottom >= 0 && secRect.top <= window.innerHeight) {
+                parentTag.textContent = 'Select ' + (sec.getAttribute('data-sc-widget-type') || 'widget').replace(/-/g, ' ');
+                parentTag.style.display = 'inline-flex';
+                parentTag.style.top = Math.max(8, secRect.top + 8) + 'px';
+                parentTag.style.left = Math.max(8, secRect.left + 8) + 'px';
+              } else {
+                parentTag.style.display = 'none';
+              }
+            }
           }
 
           var allSecs = document.querySelectorAll('[data-sc-widget]');
@@ -322,11 +434,33 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
             for (var j = 0; j < childLinksAndImgs.length; j++) {
               childLinksAndImgs[j].setAttribute('draggable', 'false');
             }
+            var itemParts = allSecs[i].querySelectorAll('[data-sc-part]');
+            for (var k = 0; k < itemParts.length; k++) {
+              if (isItemArrayPart(itemParts[k].getAttribute('data-sc-part') || '')) {
+                itemParts[k].setAttribute('draggable', 'true');
+              }
+            }
           }
 
           document.addEventListener('dragstart', function(ev) {
+            var partEl = ev.target && ev.target.closest ? ev.target.closest('[data-sc-part]') : null;
             var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
             if (!sec) return;
+            var partPath = partEl ? (partEl.getAttribute('data-sc-part') || '') : '';
+            var itemAncestor = partEl;
+            while (itemAncestor && !isItemArrayPart(itemAncestor.getAttribute('data-sc-part') || '')) {
+              itemAncestor = itemAncestor.parentElement ? itemAncestor.parentElement.closest('[data-sc-part]') : null;
+            }
+            if (itemAncestor && sec.getAttribute('data-sc-widget') === selId && selPart) {
+              dragSrcId = selId;
+              dragSrcPart = itemAncestor.getAttribute('data-sc-part') || '';
+              if (ev.dataTransfer) {
+                ev.dataTransfer.effectAllowed = 'move';
+                ev.dataTransfer.setData('text/plain', dragSrcPart);
+              }
+              return;
+            }
+            dragSrcPart = '';
             dragSrcId = sec.getAttribute('data-sc-widget') || '';
             if (ev.dataTransfer) {
               ev.dataTransfer.effectAllowed = 'move';
@@ -337,13 +471,35 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
           document.addEventListener('dragover', function(ev) {
             if (!dragSrcId) return;
             ev.preventDefault();
-            var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
-            if (!sec) return;
-            var targetId = sec.getAttribute('data-sc-widget') || '';
-            var rect = sec.getBoundingClientRect();
+            if (dragSrcPart) {
+              var sec = findSectionById(dragSrcId);
+              var rawHoverPart = ev.target && ev.target.closest ? ev.target.closest('[data-sc-part]') : null;
+              while (rawHoverPart && !isItemArrayPart(rawHoverPart.getAttribute('data-sc-part') || '')) {
+                rawHoverPart = rawHoverPart.parentElement ? rawHoverPart.parentElement.closest('[data-sc-part]') : null;
+              }
+              if (!sec || !rawHoverPart || !sec.contains(rawHoverPart)) return;
+              var tPart = rawHoverPart.getAttribute('data-sc-part') || '';
+              var srcArrayMatch = dragSrcPart.match(ITEM_PART_RE);
+              var tgtArrayMatch = tPart.match(ITEM_PART_RE);
+              if (!srcArrayMatch || !tgtArrayMatch || srcArrayMatch[1] !== tgtArrayMatch[1]) return;
+              var pRect = rawHoverPart.getBoundingClientRect();
+              var pBefore = ev.clientY < pRect.top + pRect.height / 2;
+              dropPartTarget = { part: tPart, position: pBefore ? 'before' : 'after' };
+              if (dropLine) {
+                dropLine.className = 'is-subpart';
+                dropLine.style.top = Math.max(4, Math.min(window.innerHeight - 6, pBefore ? pRect.top : pRect.bottom)) + 'px';
+                dropLine.style.display = 'block';
+              }
+              return;
+            }
+            var secEl = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
+            if (!secEl) return;
+            var targetId = secEl.getAttribute('data-sc-widget') || '';
+            var rect = secEl.getBoundingClientRect();
             var before = ev.clientY < rect.top + rect.height / 2;
             dropTarget = { id: targetId, position: before ? 'before' : 'after' };
             if (dropLine) {
+              dropLine.className = '';
               var y = (before ? rect.top : rect.bottom) - 1.5;
               dropLine.style.top = Math.max(4, Math.min(window.innerHeight - 6, y)) + 'px';
               dropLine.style.display = 'block';
@@ -352,15 +508,31 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
 
           document.addEventListener('dragend', function() {
             dragSrcId = '';
+            dragSrcPart = '';
             dropTarget = null;
-            if (dropLine) dropLine.style.display = 'none';
+            dropPartTarget = null;
+            if (dropLine) {
+              dropLine.className = '';
+              dropLine.style.display = 'none';
+            }
           });
 
           document.addEventListener('drop', function(ev) {
             if (!dragSrcId) return;
             ev.preventDefault();
-            if (dropLine) dropLine.style.display = 'none';
-            if (dropTarget && dragSrcId !== dropTarget.id) {
+            if (dropLine) {
+              dropLine.className = '';
+              dropLine.style.display = 'none';
+            }
+            if (dragSrcPart && dropPartTarget && dragSrcPart !== dropPartTarget.part) {
+              window.parent.postMessage({
+                type: 'sc:reorder-part',
+                sectionId: dragSrcId,
+                fromPart: dragSrcPart,
+                targetPart: dropPartTarget.part,
+                position: dropPartTarget.position
+              }, '*');
+            } else if (!dragSrcPart && dropTarget && dragSrcId !== dropTarget.id) {
               window.parent.postMessage({
                 type: 'sc:reorder-section',
                 fromSectionId: dragSrcId,
@@ -369,19 +541,73 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
               }, '*');
             }
             dragSrcId = '';
+            dragSrcPart = '';
             dropTarget = null;
+            dropPartTarget = null;
           });
 
+          document.addEventListener('dblclick', function(ev) {
+            var partEl = ev.target && ev.target.closest ? ev.target.closest('[data-sc-part]') : null;
+            var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
+            if (!sec || !partEl) return;
+            var partPath = partEl.getAttribute('data-sc-part') || '';
+            if (partEl.getAttribute('data-sc-editable') !== 'text') return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            var secId = sec.getAttribute('data-sc-widget') || '';
+            partEl.setAttribute('contenteditable', 'true');
+            partEl.focus();
+            var onFinish = function() {
+              partEl.removeAttribute('contenteditable');
+              partEl.removeEventListener('blur', onFinish);
+              window.parent.postMessage({
+                type: 'sc:edit-part-text',
+                sectionId: secId,
+                partPath: partPath,
+                text: partEl.innerText
+              }, '*');
+            };
+            partEl.addEventListener('blur', onFinish);
+          }, true);
+
           document.addEventListener('click', function(ev) {
+            if (ev.target && ev.target.getAttribute && ev.target.getAttribute('contenteditable') === 'true') return;
+            if (ev.target && ev.target.closest && ev.target.closest('[contenteditable="true"]')) return;
+            var pTag = ev.target && ev.target.closest ? ev.target.closest('#sc-parent-widget-tag') : null;
+            if (pTag) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              clearSubPartHighlight();
+              positionToolbar();
+              window.parent.postMessage({ type: 'sc:select-parent-widget', sectionId: selId }, '*');
+              return;
+            }
             var tbBtn = ev.target && ev.target.closest ? ev.target.closest('#sc-el-toolbar button[data-act]') : null;
             if (tbBtn) {
               ev.preventDefault();
               ev.stopPropagation();
               var act = tbBtn.getAttribute('data-act');
-              if (act === 'up' && selId) window.parent.postMessage({ type: 'sc:move-section', sectionId: selId, direction: -1 }, '*');
-              else if (act === 'down' && selId) window.parent.postMessage({ type: 'sc:move-section', sectionId: selId, direction: 1 }, '*');
-              else if (act === 'delete' && selId) window.parent.postMessage({ type: 'sc:request-delete-section', sectionId: selId }, '*');
-              else if (act === 'clear') window.parent.postMessage({ type: 'sc:clear-selection' }, '*');
+              if (act === 'up' && selId) {
+                if (selPart && isItemArrayPart(selPart)) {
+                  window.parent.postMessage({ type: 'sc:move-part', sectionId: selId, partPath: selPart, direction: -1 }, '*');
+                } else {
+                  window.parent.postMessage({ type: 'sc:move-section', sectionId: selId, direction: -1 }, '*');
+                }
+              } else if (act === 'down' && selId) {
+                if (selPart && isItemArrayPart(selPart)) {
+                  window.parent.postMessage({ type: 'sc:move-part', sectionId: selId, partPath: selPart, direction: 1 }, '*');
+                } else {
+                  window.parent.postMessage({ type: 'sc:move-section', sectionId: selId, direction: 1 }, '*');
+                }
+              } else if (act === 'delete' && selId) {
+                if (selPart && isItemArrayPart(selPart)) {
+                  window.parent.postMessage({ type: 'sc:request-delete-part', sectionId: selId, partPath: selPart }, '*');
+                } else {
+                  window.parent.postMessage({ type: 'sc:request-delete-section', sectionId: selId }, '*');
+                }
+              } else if (act === 'clear') {
+                window.parent.postMessage({ type: 'sc:clear-selection' }, '*');
+              }
               return;
             }
             if (ev.target && ev.target.closest && ev.target.closest('#sc-el-toolbar')) return;
@@ -389,41 +615,70 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
             if (!sec) {
               clearSubPartHighlight();
               selId = '';
-              positionToolbar('');
+              positionToolbar();
               window.parent.postMessage({ type: 'sc:clear-selection' }, '*');
               return;
             }
             var a = ev.target.closest('a');
             if (a) ev.preventDefault();
             var secId = sec.getAttribute('data-sc-widget') || '';
-            var subPartLabel = '';
-            if (secId === selId && ev.target.closest) {
-              var sub = ev.target.closest('h1, h2, h3, h4, p, blockquote, img, figure, a, button, li, figcaption');
-              if (sub && sub !== sec) {
-                clearSubPartHighlight();
-                sub.classList.add('sc-subpart-active');
-                var tag = sub.tagName.toLowerCase();
-                subPartLabel = tag === 'img' || tag === 'figure' ? 'Image' : tag === 'a' || tag === 'button' ? 'Button' : tag.startsWith('h') ? 'Heading' : tag === 'p' ? 'Text' : 'Inner piece';
-              } else {
-                clearSubPartHighlight();
+            var widgetType = sec.getAttribute('data-sc-widget-type') || '';
+            var directPartEl = ev.target.closest ? ev.target.closest('[data-sc-part]') : null;
+            if (directPartEl && !sec.contains(directPartEl)) directPartEl = null;
+
+            var nextPartPath = '';
+            var nextPartLabel = '';
+            if (secId === selId || COLLECTION_WIDGETS[widgetType]) {
+              if (directPartEl) {
+                nextPartPath = directPartEl.getAttribute('data-sc-part') || '';
+                nextPartLabel = directPartEl.getAttribute('data-sc-part-label') || nextPartPath;
+              } else if (secId === selId) {
+                var fallback = ev.target.closest('h1, h2, h3, h4, p, blockquote, img, figure, a, button, li, figcaption');
+                if (fallback && fallback !== sec) {
+                  var tag = fallback.tagName.toLowerCase();
+                  nextPartPath = tag === 'h1' || tag === 'h2' ? 'heading' : tag === 'img' ? 'imageUrl' : tag === 'p' ? 'subheading' : '';
+                  nextPartLabel = nextPartPath || (tag === 'p' ? 'Text' : 'Inner piece');
+                }
               }
-            } else {
-              clearSubPartHighlight();
+            }
+            clearSubPartHighlight();
+            if (nextPartPath) {
+              selPart = nextPartPath;
+              var chosenEl = findPartEl(sec, nextPartPath) || directPartEl;
+              if (chosenEl) chosenEl.classList.add('sc-subpart-active');
             }
             selId = secId;
-            positionToolbar(subPartLabel);
-            window.parent.postMessage({ type: 'sc:select-section', sectionId: secId, subPartLabel: subPartLabel || null }, '*');
+            positionToolbar();
+            window.parent.postMessage({
+              type: 'sc:select-section',
+              sectionId: secId,
+              partPath: nextPartPath || null,
+              subPartLabel: nextPartLabel || null
+            }, '*');
           }, true);
 
           window.addEventListener('message', function(ev) {
             if (!ev.data || typeof ev.data !== 'object') return;
             if (ev.data.type === 'sc:clear-subpart') {
+              var nextPart = typeof ev.data.partPath === 'string' ? ev.data.partPath : '';
               clearSubPartHighlight();
-              positionToolbar('');
+              if (nextPart) {
+                selPart = nextPart;
+                var sec = findSectionById(selId);
+                var pEl = findPartEl(sec, nextPart);
+                if (pEl) pEl.classList.add('sc-subpart-active');
+              }
+              positionToolbar();
             } else if (ev.data.type === 'sc:set-selection') {
               clearSubPartHighlight();
               selId = ev.data.sectionId || '';
-              positionToolbar('');
+              selPart = typeof ev.data.partPath === 'string' ? ev.data.partPath : '';
+              if (selPart && selId) {
+                var sec2 = findSectionById(selId);
+                var pEl2 = findPartEl(sec2, selPart);
+                if (pEl2) pEl2.classList.add('sc-subpart-active');
+              }
+              positionToolbar();
             }
           });
 

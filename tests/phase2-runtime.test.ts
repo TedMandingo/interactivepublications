@@ -14,6 +14,17 @@ import {
   stepRedoChange,
   stepUndoChange,
 } from '../src/core/editor-history.ts';
+import {
+  applyPartAiPrompt,
+  deleteArrayPart,
+  findImageListProp,
+  formatPartLabel,
+  getParentPartPath,
+  moveArrayPart,
+  reorderArrayPartRelative,
+  setPartValue,
+} from '../src/core/subparts.ts';
+import { validateWidgetInstance } from '../src/core/validation.ts';
 import type { Page } from '../src/core/types.ts';
 
 describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
@@ -145,7 +156,8 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
 
     const unselectedEditHtml = renderStory(page, { editorSelectedSectionId: '' });
     assert.ok(unselectedEditHtml.includes('id="sc-el-toolbar"'));
-    assert.equal(unselectedEditHtml.includes('outline: 2px solid #3b82f6 !important'), false);
+    assert.equal(unselectedEditHtml.includes('[data-sc-widget=""] { outline:'), false);
+    assert.equal(unselectedEditHtml.includes('[data-sc-widget="sec-a"] { outline:'), false);
   });
 
   it('collapses repeated control tweaks into one undo step and reorders sections safely', () => {
@@ -203,5 +215,81 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
     assert.ok(moved);
     assert.deepEqual(moved.map((s) => s.id), ['s2', 's1']);
     assert.equal(reorderSectionsRelative(basePage.sections, 's1', 's2', 'before'), null);
+  });
+
+  it('supports sub-part tagging, partStyles validation/CSS, Escape parent stepping, item reorder/delete, and scoped AI prompts', () => {
+    const siDef = WIDGET_DEFINITIONS.find((w) => w.type === 'stacking-images')!;
+    const bpDef = WIDGET_DEFINITIONS.find((w) => w.type === 'book-page')!;
+    const validCheck = validateWidgetInstance({
+      type: 'custom',
+      props: WIDGET_DEFINITIONS.find((w) => w.type === 'custom')!.defaultProps,
+      partStyles: { heading: { color: '#facc15', borderRadius: 16 } },
+    });
+    assert.equal(validCheck.ok, true);
+
+    const invalidCheck = validateWidgetInstance({
+      type: 'custom',
+      props: WIDGET_DEFINITIONS.find((w) => w.type === 'custom')!.defaultProps,
+      partStyles: { heading: { color: 'javascript:alert(1)' } as never },
+    });
+    assert.equal(invalidCheck.ok, false);
+
+    assert.equal(getParentPartPath('items[1].title'), 'items[1]');
+    assert.equal(getParentPartPath('items[1]'), null);
+    assert.equal(formatPartLabel('items[1].title'), 'Item #2 › Title');
+
+    const imgMeta = findImageListProp(siDef.schema);
+    assert.ok(imgMeta);
+    assert.equal(imgMeta.arrayKey, 'items');
+
+    const bpInstance = {
+      type: 'book-page' as const,
+      props: structuredClone(bpDef.defaultProps),
+      partStyles: { 'paragraphs[0]': { color: '#facc15', borderRadius: 16, borderWidth: 1 } },
+    };
+    const bpMoved = moveArrayPart(bpInstance, 'paragraphs[0]', 1);
+    assert.ok(bpMoved);
+    assert.equal(bpMoved.nextPartPath, 'paragraphs[1]');
+    assert.equal(bpMoved.instance.partStyles?.['paragraphs[1]']?.color, '#facc15');
+    assert.equal(bpMoved.instance.partStyles?.['paragraphs[0]'], undefined);
+
+    const siInstance = {
+      type: 'stacking-images' as const,
+      props: structuredClone(siDef.defaultProps),
+      partStyles: { 'items[0].title': { color: '#3b82f6' } },
+    };
+    const reordered = reorderArrayPartRelative(siInstance, 'items[0]', 'items[2]', 'after');
+    assert.ok(reordered);
+    assert.equal(reordered.nextPartPath, 'items[2]');
+    assert.equal(reordered.instance.partStyles?.['items[2].title']?.color, '#3b82f6');
+
+    const deleted = deleteArrayPart(siInstance, siDef.schema, 'items[1]');
+    assert.ok(deleted.instance && !deleted.error);
+    assert.equal((deleted.instance.props.items as unknown[]).length, (siInstance.props.items as unknown[]).length - 1);
+
+    const updatedProps = setPartValue(bpInstance.props, 'paragraphs[0]', 'Live edited text');
+    assert.ok(updatedProps);
+    assert.equal((updatedProps.paragraphs as string[])[0], 'Live edited text');
+
+    const styledAi = applyPartAiPrompt(bpInstance, 'heading', 'custom_prompt', {
+      prompt: 'make this gold, round the corners and add a subtle border',
+    });
+    assert.equal(styledAi.partStyles?.heading?.color, '#facc15');
+    assert.equal(styledAi.partStyles?.heading?.borderRadius, 16);
+    assert.equal(styledAi.partStyles?.heading?.borderWidth, 1);
+
+    const htmlWithSubPart = renderStory(
+      {
+        title: 'Sub-part Story',
+        design: DEFAULT_DESIGN_TOKENS,
+        sections: [{ id: 'sec-bp', origin: 'manual', widget: bpInstance }],
+      },
+      { editorSelectedSectionId: 'sec-bp', editorSelectedPart: 'paragraphs[0]' },
+    );
+    assert.ok(htmlWithSubPart.includes('data-sc-part="paragraphs[0]"'));
+    assert.ok(htmlWithSubPart.includes('[data-sc-part="paragraphs[0]"] { color:#facc15 !important'));
+    assert.ok(htmlWithSubPart.includes('id="sc-parent-widget-tag"'));
+    assert.ok(htmlWithSubPart.includes('sc:select-parent-widget'));
+    assert.ok(htmlWithSubPart.includes('sc:reorder-part'));
   });
 });

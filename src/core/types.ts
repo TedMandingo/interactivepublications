@@ -148,11 +148,25 @@ export type SectionOrigin = 'ai' | 'template' | 'manual' | 'mcp';
  */
 export const CURRENT_WIDGET_SCHEMA_VERSION = 1;
 
+export type PartStyle = {
+  color?: string;
+  backgroundColor?: string;
+  fontSize?: number;
+  fontWeight?: '400' | '500' | '600' | '700' | '800';
+  fontStyle?: 'normal' | 'italic';
+  textAlign?: 'left' | 'center' | 'right';
+  padding?: number;
+  borderRadius?: number;
+  borderColor?: string;
+  borderWidth?: number;
+};
+
 export type WidgetInstance = {
   schemaVersion?: number;
   type: WidgetType;
   props: Record<string, unknown>;
   theme?: Partial<DesignTokens>;
+  partStyles?: Record<string, PartStyle>;
 };
 
 export type SectionLayout = {

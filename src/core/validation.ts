@@ -139,6 +139,62 @@ function validatePropValue(
   }
 }
 
+function isSafeCssColor(val: string): boolean {
+  return val === 'transparent' || isValidHexColor(val) || /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/.test(val);
+}
+
+const VALID_FONT_WEIGHTS = new Set(['400', '500', '600', '700', '800']);
+const VALID_TEXT_ALIGNS = new Set(['left', 'center', 'right']);
+const PART_KEY_RE = /^[a-zA-Z0-9_.\[\]-]{1,80}$/;
+
+function validatePartStyles(rawPartStyles: unknown, issues: ValidationIssue[]): void {
+  if (!rawPartStyles || typeof rawPartStyles !== 'object' || Array.isArray(rawPartStyles)) {
+    issues.push({ field: 'partStyles', code: 'INVALID_TYPE', message: 'partStyles must be an object' });
+    return;
+  }
+  const entries = Object.entries(rawPartStyles as Record<string, unknown>);
+  if (entries.length > 64) {
+    issues.push({ field: 'partStyles', code: 'MAX_ITEMS', message: 'partStyles supports at most 64 entries' });
+  }
+  for (const [partKey, rawStyle] of entries) {
+    if (!PART_KEY_RE.test(partKey)) {
+      issues.push({ field: `partStyles.${partKey}`, code: 'INVALID_PART_KEY', message: `Invalid partStyles key "${partKey}"` });
+      continue;
+    }
+    if (!rawStyle || typeof rawStyle !== 'object' || Array.isArray(rawStyle)) {
+      issues.push({ field: `partStyles.${partKey}`, code: 'INVALID_TYPE', message: `Expected style object at partStyles.${partKey}` });
+      continue;
+    }
+    for (const [k, v] of Object.entries(rawStyle as Record<string, unknown>)) {
+      if (v === undefined) continue;
+      const path = `partStyles.${partKey}.${k}`;
+      if (k === 'color' || k === 'backgroundColor' || k === 'borderColor') {
+        if (typeof v !== 'string' || !isSafeCssColor(v)) {
+          issues.push({ field: path, code: 'INVALID_COLOR', message: `${path} must be a valid hex, rgb/rgba color, or "transparent"` });
+        }
+      } else if (k === 'fontSize' || k === 'padding' || k === 'borderRadius' || k === 'borderWidth') {
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 160) {
+          issues.push({ field: path, code: 'INVALID_NUMBER', message: `${path} must be a finite number between 0 and 160` });
+        }
+      } else if (k === 'fontWeight') {
+        if (typeof v !== 'string' || !VALID_FONT_WEIGHTS.has(v)) {
+          issues.push({ field: path, code: 'INVALID_ENUM', message: `${path} must be one of 400..800` });
+        }
+      } else if (k === 'fontStyle') {
+        if (v !== 'normal' && v !== 'italic') {
+          issues.push({ field: path, code: 'INVALID_ENUM', message: `${path} must be normal or italic` });
+        }
+      } else if (k === 'textAlign') {
+        if (typeof v !== 'string' || !VALID_TEXT_ALIGNS.has(v)) {
+          issues.push({ field: path, code: 'INVALID_ENUM', message: `${path} must be left, center, or right` });
+        }
+      } else {
+        issues.push({ field: path, code: 'UNKNOWN_PROPERTY', message: `Unknown style property "${k}"` });
+      }
+    }
+  }
+}
+
 export function migrateWidgetInstance(instance: WidgetInstance): WidgetInstance {
   const version = instance.schemaVersion ?? CURRENT_WIDGET_SCHEMA_VERSION;
   // Version 1 is canonical; future migrations switch on `version` deterministically.
@@ -187,6 +243,9 @@ export function validateWidgetInstance(
       issues.push({ field: 'theme.textColor', code: 'INVALID_COLOR', message: 'textColor must be hex (#rrggbb)' });
     }
   }
+  if (raw.partStyles !== undefined) {
+    validatePartStyles(raw.partStyles, issues);
+  }
 
   for (const req of def.schema.required) {
     const val = props[req];
@@ -219,6 +278,7 @@ export function validateWidgetInstance(
       type: def.type,
       props,
       ...(raw.theme ? { theme: raw.theme } : {}),
+      ...(raw.partStyles && Object.keys(raw.partStyles).length ? { partStyles: raw.partStyles } : {}),
     },
   };
 }

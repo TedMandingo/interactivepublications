@@ -82,8 +82,8 @@ ${s} .sc-sv-media { position: absolute; inset: 0; width: 100%; height: 100%; obj
     }
     <div class="sc-sv-overlay">
       <span class="sc-kicker">${hasFrames ? `Scroll Scrub · ${framesCount} Frames` : 'Motion Hero'}</span>
-      <h1 style="font-size:var(--sc-step-display)">${escapeHtml(heading)}</h1>
-      ${subheading ? `<p class="sc-sub" style="margin:0 auto">${escapeHtml(subheading)}</p>` : ''}
+      <h1 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-display)">${escapeHtml(heading)}</h1>
+      ${subheading ? `<p class="sc-sub" data-sc-part="subheading" data-sc-part-label="Subheading" data-sc-editable="text" style="margin:0 auto">${escapeHtml(subheading)}</p>` : ''}
     </div>
     <div class="sc-reduced-stills" aria-label="Key frames">
       ${stills
@@ -124,9 +124,9 @@ ${props.videoUrl ? `<video class="sc-vb-video sc-vb-landscape" autoplay muted lo
 ${props.portraitVideoUrl ? `<video class="sc-vb-video sc-vb-portrait" autoplay muted loop playsinline poster="${escapeAttr(posterUrl)}"><source src="${escapeAttr(portraitUrl)}" /></video>` : ''}
 <div class="sc-vb-inner sc-reveal sc-step" data-sc-step="0" data-sc-widget="${ctx.widgetId}" data-active="true">
   <span class="sc-kicker">Video Hero</span>
-  <h1 style="font-size:var(--sc-step-display)">${escapeHtml(heading)}</h1>
-  ${subheading ? `<p class="sc-sub" style="margin:0 auto 1.5rem">${escapeHtml(subheading)}</p>` : ''}
-  ${ctaLabel ? `<a class="sc-btn" href="${escapeAttr(ctaUrl)}">${escapeHtml(ctaLabel)}</a>` : ''}
+  <h1 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-display)">${escapeHtml(heading)}</h1>
+  ${subheading ? `<p class="sc-sub" data-sc-part="subheading" data-sc-part-label="Subheading" data-sc-editable="text" style="margin:0 auto 1.5rem">${escapeHtml(subheading)}</p>` : ''}
+  ${ctaLabel ? `<a class="sc-btn" data-sc-part="ctaLabel" data-sc-part-label="Button" data-sc-editable="text" href="${escapeAttr(ctaUrl)}">${escapeHtml(ctaLabel)}</a>` : ''}
 </div>`,
     };
   }
@@ -158,18 +158,18 @@ ${s} .sc-card-item img { width: 100%; height: 220px; object-fit: cover; border-r
       html: `
 <div class="sc-container">
   <span class="sc-kicker">Stacking Cards</span>
-  <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+  <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
   <div class="sc-cards-stack">
     ${cards
       .map(
         (c, i) => `
-    <article class="sc-card-item sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}" style="top:${3.5 + i * 1.1}rem">
+    <article class="sc-card-item sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="cards[${i}]" data-sc-part-label="Card #${i + 1}" data-active="${i === 0 ? 'true' : 'false'}" style="top:${3.5 + i * 1.1}rem">
       <div>
-        ${c.kicker ? `<span class="sc-kicker">${escapeHtml(c.kicker)}</span>` : ''}
-        <h3 style="font-size:var(--sc-step-h3)">${escapeHtml(c.title)}</h3>
-        <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(c.body)}</p>
+        ${c.kicker ? `<span class="sc-kicker" data-sc-part="cards[${i}].kicker" data-sc-part-label="Card #${i + 1} Kicker" data-sc-editable="text">${escapeHtml(c.kicker)}</span>` : ''}
+        <h3 data-sc-part="cards[${i}].title" data-sc-part-label="Card #${i + 1} Heading" data-sc-editable="text" style="font-size:var(--sc-step-h3)">${escapeHtml(c.title)}</h3>
+        <p data-sc-part="cards[${i}].body" data-sc-part-label="Card #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(c.body)}</p>
       </div>
-      ${c.imageUrl ? `<img src="${escapeAttr(img(c.imageUrl, String(c.title ?? 'Card')))}" alt="${escapeAttr(c.title)}" loading="lazy" />` : ''}
+      ${c.imageUrl ? `<img data-sc-part="cards[${i}].imageUrl" data-sc-part-label="Card #${i + 1} Image" src="${escapeAttr(img(c.imageUrl, String(c.title ?? 'Card')))}" alt="${escapeAttr(c.title)}" loading="lazy" />` : ''}
     </article>`,
       )
       .join('')}
@@ -192,17 +192,17 @@ ${s} .sc-si-cap { position: absolute; left: 1.25rem; right: 1.25rem; bottom: 1.2
       html: `
 <div class="sc-container">
   <span class="sc-kicker">Stacking Images</span>
-  <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+  <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
   <div class="sc-si-stack">
     ${items
       .map(
         (it, i) => `
-    <figure class="sc-si-frame sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}" style="margin:0;top:${1.5 + i * 0.75}rem">
-      <img src="${escapeAttr(img(it.imageUrl, String(it.title ?? 'Photo')))}" alt="${escapeAttr(it.title)}" loading="lazy" />
+    <figure class="sc-si-frame sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="items[${i}]" data-sc-part-label="Image #${i + 1}" data-active="${i === 0 ? 'true' : 'false'}" style="margin:0;top:${1.5 + i * 0.75}rem">
+      <img data-sc-part="items[${i}].imageUrl" data-sc-part-label="Image #${i + 1} Photo" src="${escapeAttr(img(it.imageUrl, String(it.title ?? 'Photo')))}" alt="${escapeAttr(it.title)}" loading="lazy" />
       <figcaption class="sc-si-cap">
-        ${it.caption ? `<span class="sc-kicker">${escapeHtml(it.caption)}</span>` : ''}
-        <h3 style="font-size:var(--sc-step-h3);margin-bottom:0.25rem">${escapeHtml(it.title)}</h3>
-        <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(it.body)}</p>
+        ${it.caption ? `<span class="sc-kicker" data-sc-part="items[${i}].caption" data-sc-part-label="Image #${i + 1} Caption" data-sc-editable="text">${escapeHtml(it.caption)}</span>` : ''}
+        <h3 data-sc-part="items[${i}].title" data-sc-part-label="Image #${i + 1} Heading" data-sc-editable="text" style="font-size:var(--sc-step-h3);margin-bottom:0.25rem">${escapeHtml(it.title)}</h3>
+        <p data-sc-part="items[${i}].body" data-sc-part-label="Image #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(it.body)}</p>
       </figcaption>
     </figure>`,
       )
@@ -234,16 +234,16 @@ ${s} .sc-split-step { background: var(--sc-w-surface); border: 1px solid var(--s
       html: `
 <div class="sc-container">
   <span class="sc-kicker">Split Scroll</span>
-  <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+  <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
   <div class="sc-split-grid">
     <div class="sc-split-steps">
       ${steps
         .map(
           (st, i) => `
-      <div class="sc-split-step sc-step sc-reveal" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}" data-step-summary="${stepSummaryAttr(String(st.title ?? ''), String(st.body ?? ''))}">
-        ${st.caption ? `<span class="sc-kicker">${escapeHtml(st.caption)}</span>` : ''}
-        <h3 style="font-size:var(--sc-step-h3)">${escapeHtml(st.title)}</h3>
-        <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(st.body)}</p>
+      <div class="sc-split-step sc-step sc-reveal" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="steps[${i}]" data-sc-part-label="Step #${i + 1}" data-active="${i === 0 ? 'true' : 'false'}" data-step-summary="${stepSummaryAttr(String(st.title ?? ''), String(st.body ?? ''))}">
+        ${st.caption ? `<span class="sc-kicker" data-sc-part="steps[${i}].caption" data-sc-part-label="Step #${i + 1} Caption" data-sc-editable="text">${escapeHtml(st.caption)}</span>` : ''}
+        <h3 data-sc-part="steps[${i}].title" data-sc-part-label="Step #${i + 1} Heading" data-sc-editable="text" style="font-size:var(--sc-step-h3)">${escapeHtml(st.title)}</h3>
+        <p data-sc-part="steps[${i}].body" data-sc-part-label="Step #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(st.body)}</p>
       </div>`,
         )
         .join('')}
@@ -252,7 +252,7 @@ ${s} .sc-split-step { background: var(--sc-w-surface); border: 1px solid var(--s
       ${steps
         .map(
           (st, i) => `
-      <div class="sc-split-pane" data-sc-stage-item="${i}" data-visible="${i === 0 ? 'true' : 'false'}">
+      <div class="sc-split-pane" data-sc-stage-item="${i}" data-sc-part="steps[${i}].imageUrl" data-sc-part-label="Step #${i + 1} Image" data-visible="${i === 0 ? 'true' : 'false'}">
         <img src="${escapeAttr(img(st.imageUrl, String(st.title ?? 'Scene')))}" alt="${escapeAttr(st.title)}" loading="lazy" />
       </div>`,
         )
@@ -284,18 +284,18 @@ ${s} .sc-stsp-panel img { width: 100%; height: 320px; object-fit: cover; display
 <div class="sc-container sc-stsp">
   <div class="sc-stsp-left">
     <span class="sc-kicker">Sticky Split</span>
-    <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
-    ${subheading ? `<p class="sc-sub">${escapeHtml(subheading)}</p>` : ''}
+    <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+    ${subheading ? `<p class="sc-sub" data-sc-part="subheading" data-sc-part-label="Subheading" data-sc-editable="text">${escapeHtml(subheading)}</p>` : ''}
   </div>
   <div class="sc-stsp-panels">
     ${panels
       .map(
         (p, i) => `
-    <article class="sc-stsp-panel sc-reveal sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
-      ${p.imageUrl ? `<img src="${escapeAttr(img(p.imageUrl, String(p.title ?? 'Panel')))}" alt="${escapeAttr(p.title)}" loading="lazy" />` : ''}
+    <article class="sc-stsp-panel sc-reveal sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="panels[${i}]" data-sc-part-label="Panel #${i + 1}" data-active="${i === 0 ? 'true' : 'false'}">
+      ${p.imageUrl ? `<img data-sc-part="panels[${i}].imageUrl" data-sc-part-label="Panel #${i + 1} Image" src="${escapeAttr(img(p.imageUrl, String(p.title ?? 'Panel')))}" alt="${escapeAttr(p.title)}" loading="lazy" />` : ''}
       <div style="padding:1.25rem">
-        <h3 style="font-size:var(--sc-step-h3)">${escapeHtml(p.title)}</h3>
-        <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(p.body)}</p>
+        <h3 data-sc-part="panels[${i}].title" data-sc-part-label="Panel #${i + 1} Heading" data-sc-editable="text" style="font-size:var(--sc-step-h3)">${escapeHtml(p.title)}</h3>
+        <p data-sc-part="panels[${i}].body" data-sc-part-label="Panel #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(p.body)}</p>
       </div>
     </article>`,
       )
@@ -326,13 +326,13 @@ ${s} .sc-wipe-card { background: var(--sc-w-surface); border: 1px solid var(--sc
       html: `
 <div class="sc-container">
   <span class="sc-kicker">Step Wipe</span>
-  <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+  <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
   <div class="sc-wipe-wrap">
     <div class="sc-wipe-stage">
       ${steps
         .map(
           (st, i) => `
-      <div class="sc-wipe-layer" data-sc-stage-item="${i}" data-stacked="${i === 0 ? 'true' : 'false'}" style="z-index:${i + 1}">
+      <div class="sc-wipe-layer" data-sc-stage-item="${i}" data-sc-part="steps[${i}].imageUrl" data-sc-part-label="Step #${i + 1} Image" data-stacked="${i === 0 ? 'true' : 'false'}" style="z-index:${i + 1}">
         <img src="${escapeAttr(img(st.imageUrl, String(st.title ?? 'Wipe')))}" alt="${escapeAttr(st.title)}" loading="lazy" />
       </div>`,
         )
@@ -342,9 +342,9 @@ ${s} .sc-wipe-card { background: var(--sc-w-surface); border: 1px solid var(--sc
       ${steps
         .map(
           (st, i) => `
-      <div class="sc-wipe-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
-        <h3 style="font-size:var(--sc-step-h3)">${escapeHtml(st.title)}</h3>
-        <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(st.body)}</p>
+      <div class="sc-wipe-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="steps[${i}]" data-sc-part-label="Step #${i + 1}" data-active="${i === 0 ? 'true' : 'false'}">
+        <h3 data-sc-part="steps[${i}].title" data-sc-part-label="Step #${i + 1} Heading" data-sc-editable="text" style="font-size:var(--sc-step-h3)">${escapeHtml(st.title)}</h3>
+        <p data-sc-part="steps[${i}].body" data-sc-part-label="Step #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(st.body)}</p>
       </div>`,
         )
         .join('')}
@@ -381,14 +381,14 @@ ${s} .sc-pts-card { background: var(--sc-w-surface); border: 1px solid var(--sc-
       html: `
 <div class="sc-container">
   <span class="sc-kicker">Scroll Points</span>
-  <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+  <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
   <div class="sc-pts-grid">
     <div class="sc-pts-stage">
-      <img src="${escapeAttr(baseImg)}" alt="${escapeAttr(heading)}" loading="lazy" />
+      <img data-sc-part="imageUrl" data-sc-part-label="Base Image" src="${escapeAttr(baseImg)}" alt="${escapeAttr(heading)}" loading="lazy" />
       ${points
         .map(
           (pt, i) =>
-            `<span class="sc-pin" data-sc-stage-item="${i}" data-visible="${i === 0 ? 'true' : 'false'}" style="left:${pt.xPercent}%;top:${pt.yPercent}%" title="${escapeAttr(pt.label)}">${i + 1}</span>`,
+            `<span class="sc-pin" data-sc-stage-item="${i}" data-sc-part="points[${i}]" data-sc-part-label="Point #${i + 1}" data-visible="${i === 0 ? 'true' : 'false'}" style="left:${pt.xPercent}%;top:${pt.yPercent}%" title="${escapeAttr(pt.label)}">${i + 1}</span>`,
         )
         .join('')}
     </div>
@@ -396,10 +396,10 @@ ${s} .sc-pts-card { background: var(--sc-w-surface); border: 1px solid var(--sc-
       ${points
         .map(
           (pt, i) => `
-      <div class="sc-pts-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
+      <div class="sc-pts-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="points[${i}]" data-sc-part-label="Point #${i + 1}" data-active="${i === 0 ? 'true' : 'false'}">
         <span class="sc-kicker">Point ${i + 1}</span>
-        <h3 style="font-size:var(--sc-step-h3)">${escapeHtml(pt.label)}</h3>
-        <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(pt.body)}</p>
+        <h3 data-sc-part="points[${i}].label" data-sc-part-label="Point #${i + 1} Label" data-sc-editable="text" style="font-size:var(--sc-step-h3)">${escapeHtml(pt.label)}</h3>
+        <p data-sc-part="points[${i}].body" data-sc-part-label="Point #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(pt.body)}</p>
       </div>`,
         )
         .join('')}
@@ -422,18 +422,18 @@ ${s} .sc-tl-item img { width: 100%; height: 220px; object-fit: cover; display: b
       html: `
 <div class="sc-container">
   <span class="sc-kicker">Timeline</span>
-  <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+  <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
   <div class="sc-tl-list">
     ${events
       .map(
         (ev, i) => `
-    <article class="sc-tl-item sc-reveal sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
+    <article class="sc-tl-item sc-reveal sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="events[${i}]" data-sc-part-label="Event #${i + 1}" data-active="${i === 0 ? 'true' : 'false'}">
       <div style="padding:1.5rem">
-        <span class="sc-kicker">${escapeHtml(ev.date)}</span>
-        <h3 style="font-size:var(--sc-step-h3)">${escapeHtml(ev.title)}</h3>
-        <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(ev.body)}</p>
+        <span class="sc-kicker" data-sc-part="events[${i}].date" data-sc-part-label="Event #${i + 1} Date" data-sc-editable="text">${escapeHtml(ev.date)}</span>
+        <h3 data-sc-part="events[${i}].title" data-sc-part-label="Event #${i + 1} Heading" data-sc-editable="text" style="font-size:var(--sc-step-h3)">${escapeHtml(ev.title)}</h3>
+        <p data-sc-part="events[${i}].body" data-sc-part-label="Event #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(ev.body)}</p>
       </div>
-      ${ev.imageUrl ? `<img src="${escapeAttr(img(ev.imageUrl, String(ev.title ?? 'Milestone')))}" alt="${escapeAttr(ev.title)}" loading="lazy" />` : ''}
+      ${ev.imageUrl ? `<img data-sc-part="events[${i}].imageUrl" data-sc-part-label="Event #${i + 1} Image" src="${escapeAttr(img(ev.imageUrl, String(ev.title ?? 'Milestone')))}" alt="${escapeAttr(ev.title)}" loading="lazy" />` : ''}
     </article>`,
       )
       .join('')}
@@ -473,7 +473,7 @@ ${s} .sc-map-card { background: var(--sc-w-surface); border: 1px solid var(--sc-
       html: `
 <div class="sc-container">
   <span class="sc-kicker">Interactive Map</span>
-  <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+  <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
   <div class="sc-map-grid">
     <div class="sc-map-stage">
       <svg class="sc-map-svg" viewBox="0 0 800 420" role="img" aria-label="${escapeAttr(heading)}">
@@ -497,10 +497,10 @@ ${s} .sc-map-card { background: var(--sc-w-surface); border: 1px solid var(--sc-
       ${locations
         .map(
           (loc, i) => `
-      <div class="sc-map-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-active="${i === 0 ? 'true' : 'false'}">
+      <div class="sc-map-card sc-step" data-sc-step="${i}" data-sc-widget="${ctx.widgetId}" data-sc-part="locations[${i}]" data-sc-part-label="Location #${i + 1}" data-active="${i === 0 ? 'true' : 'false'}">
         <span class="sc-kicker">${loc.lat.toFixed(2)}, ${loc.lng.toFixed(2)}</span>
-        <h3 style="font-size:var(--sc-step-h3)">${escapeHtml(loc.name)}</h3>
-        <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(loc.body)}</p>
+        <h3 data-sc-part="locations[${i}].name" data-sc-part-label="Location #${i + 1} Name" data-sc-editable="text" style="font-size:var(--sc-step-h3)">${escapeHtml(loc.name)}</h3>
+        <p data-sc-part="locations[${i}].body" data-sc-part-label="Location #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(loc.body)}</p>
       </div>`,
         )
         .join('')}
@@ -528,17 +528,17 @@ ${s} .sc-hs-panel img { width: 100%; height: 240px; object-fit: cover; display: 
 <div class="sc-container sc-hs-runway sc-runway">
   <div class="sc-stage">
     <span class="sc-kicker">Horizontal Scroll</span>
-    <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+    <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
     <div class="sc-hs-viewport">
       <div class="sc-hs-track" data-sc-h-track>
         ${panels
           .map(
-            (p) => `
-        <article class="sc-hs-panel">
-          ${p.imageUrl ? `<img src="${escapeAttr(img(p.imageUrl, String(p.title ?? 'Panel')))}" alt="${escapeAttr(p.title)}" loading="lazy" />` : ''}
+            (p, i) => `
+        <article class="sc-hs-panel" data-sc-part="panels[${i}]" data-sc-part-label="Panel #${i + 1}">
+          ${p.imageUrl ? `<img data-sc-part="panels[${i}].imageUrl" data-sc-part-label="Panel #${i + 1} Image" src="${escapeAttr(img(p.imageUrl, String(p.title ?? 'Panel')))}" alt="${escapeAttr(p.title)}" loading="lazy" />` : ''}
           <div style="padding:1.25rem">
-            <h3 style="font-size:var(--sc-step-h3)">${escapeHtml(p.title)}</h3>
-            <p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(p.body)}</p>
+            <h3 data-sc-part="panels[${i}].title" data-sc-part-label="Panel #${i + 1} Heading" data-sc-editable="text" style="font-size:var(--sc-step-h3)">${escapeHtml(p.title)}</h3>
+            <p data-sc-part="panels[${i}].body" data-sc-part-label="Panel #${i + 1} Text" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(p.body)}</p>
           </div>
         </article>`,
           )
@@ -575,8 +575,8 @@ ${s} .sc-dp-copy { position: relative; z-index: 4; padding: 2rem; max-width: 600
       <img class="sc-dp-layer sc-dp-fg" data-layer="fg" src="${escapeAttr(fgUrl)}" alt="" aria-hidden="true" />
       <div class="sc-dp-copy">
         <span class="sc-kicker">Depth Parallax · 25 Credits/Scene</span>
-        <h2 style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
-        ${subheading ? `<p style="margin:0;color:var(--sc-w-muted)">${escapeHtml(subheading)}</p>` : ''}
+        <h2 data-sc-part="heading" data-sc-part-label="Heading" data-sc-editable="text" style="font-size:var(--sc-step-h2)">${escapeHtml(heading)}</h2>
+        ${subheading ? `<p data-sc-part="subheading" data-sc-part-label="Subheading" data-sc-editable="text" style="margin:0;color:var(--sc-w-muted)">${escapeHtml(subheading)}</p>` : ''}
       </div>
     </div>
   </div>

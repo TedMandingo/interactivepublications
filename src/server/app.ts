@@ -19,6 +19,7 @@ import { buildDeterministicInlineImageUri, buildRocketFrameSvg } from '../core/r
 import { getTemplateById, TEMPLATE_CATEGORIES, TEMPLATES } from '../core/templates.ts';
 import { DUMMY_ASSETS, getDummyAsset } from '../core/dummy-content.ts';
 import { exportStoryToZip } from '../core/zip.ts';
+import { applyPartAiPrompt } from '../core/subparts.ts';
 import { AppStore } from './store.ts';
 import { handleMcpJsonRpc, TokenBucketRateLimiter, type McpAuthContext } from './mcp.ts';
 
@@ -647,13 +648,16 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
           }
 
           if (sub === 'render' && method === 'POST') {
-            const body = await readJson<{ page?: Page; editorSelectedSectionId?: string }>(req);
+            const body = await readJson<{ page?: Page; editorSelectedSectionId?: string; editorSelectedPart?: string }>(req);
             const targetPage = body.page ?? story.page;
             const rendered = renderStory(targetPage, {
               storyId: story.id,
               watermark: !PRICING_PLANS[workspace.planId].watermarkRemoved,
               ...(body.editorSelectedSectionId !== undefined
                 ? { editorSelectedSectionId: body.editorSelectedSectionId }
+                : {}),
+              ...(body.editorSelectedPart !== undefined
+                ? { editorSelectedPart: body.editorSelectedPart }
                 : {}),
             });
             json(res, 200, { html: rendered });
@@ -679,6 +683,7 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
               action: 'rewrite' | 'shorten' | 'tone' | 'swap_image' | 'ai_spotlight' | 'custom_prompt';
               tone?: string;
               prompt?: string;
+              partPath?: string;
             }>(req);
             const cost = CREDIT_COSTS.aiRewrite;
             store.appendLedger({
@@ -687,12 +692,17 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
               storyId: story.id,
               reason: body.action === 'ai_spotlight' ? 'ai_spotlight' : 'ai_rewrite',
               amount: -cost,
-              metadata: { action: body.action, sectionId: body.sectionId, prompt: body.prompt },
+              metadata: { action: body.action, sectionId: body.sectionId, prompt: body.prompt, partPath: body.partPath },
             });
             const nextPage: Page = structuredClone(story.page);
             const sec = nextPage.sections.find((s) => s.id === body.sectionId);
             if (sec) {
-              if (body.prompt && body.prompt.trim()) {
+              if (body.partPath && body.partPath.trim()) {
+                sec.widget = applyPartAiPrompt(sec.widget, body.partPath.trim(), body.action, {
+                  tone: body.tone,
+                  prompt: body.prompt,
+                });
+              } else if (body.prompt && body.prompt.trim()) {
                 if (typeof sec.widget.props.heading === 'string') {
                   sec.widget.props.heading = `${sec.widget.props.heading} — ${body.prompt.trim().slice(0, 60)}`;
                 }
