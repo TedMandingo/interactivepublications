@@ -129,6 +129,145 @@ function CssFieldInput({
   );
 }
 
+const EDITOR_COLOR_PALETTE = [
+  '#ffffff',
+  '#09090b',
+  '#1c69d4',
+  '#1e3a8a',
+  '#3b82f6',
+  '#ec0b0b',
+  '#f97316',
+  '#facc15',
+  '#10b981',
+  '#14b8a6',
+  '#a855f7',
+  '#a1a1aa',
+] as const;
+
+function ColorControlRow({
+  label,
+  explicitVal,
+  renderedVal,
+  fallbackHex,
+  paletteColors,
+  isOpen,
+  onToggleOpen,
+  onChange,
+  onClear,
+}: {
+  label: string;
+  explicitVal?: string;
+  renderedVal?: string;
+  fallbackHex: string;
+  paletteColors: string[];
+  isOpen: boolean;
+  onToggleOpen: () => void;
+  onChange: (hex: string | undefined) => void;
+  onClear: () => void;
+}) {
+  const displayColor = explicitVal || renderedVal || fallbackHex;
+  const spectrumVal = displayColor.startsWith('#') ? displayColor : fallbackHex;
+
+  return (
+    <div style={{ display: 'grid', gap: '0.35rem' }}>
+      <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+        <label className="label" style={{ margin: 0, width: 66 }}>{label}</label>
+        <button
+          type="button"
+          title={`Open ${label} color picker & palette`}
+          aria-label={`Open ${label} color picker`}
+          onClick={onToggleOpen}
+          style={{
+            width: 26,
+            height: 26,
+            borderRadius: 6,
+            border: '1px solid var(--border-strong)',
+            background: displayColor === 'transparent'
+              ? 'repeating-conic-gradient(#3f3f46 0% 25%, #18181b 0% 50%) 50% / 10px 10px'
+              : displayColor,
+            cursor: 'pointer',
+            flexShrink: 0,
+          }}
+        />
+        <CssFieldInput
+          value={explicitVal || ''}
+          placeholder={renderedVal || fallbackHex}
+          title={`${label} color hex (e.g. #1C69D4)`}
+          validate={(v) => SAFE_COLOR_CSS_RE.test(v)}
+          onCommit={(v) => onChange(v)}
+        />
+        {(explicitVal || label === 'Background') && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ padding: '0.2rem 0.4rem' }}
+            title={`Clear ${label.toLowerCase()} override`}
+            onClick={onClear}
+          >
+            &times;
+          </button>
+        )}
+      </div>
+
+      {isOpen && (
+        <div
+          style={{
+            background: '#0b0b10',
+            border: '1px solid rgba(59, 130, 246, 0.55)',
+            borderRadius: 10,
+            padding: '0.55rem',
+            display: 'grid',
+            gap: '0.5rem',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.7rem' }}>
+            <strong style={{ color: '#e4e4e7' }}>{label} Picker</strong>
+            <button type="button" className="btn btn-sm" style={{ padding: '0.1rem 0.4rem', fontSize: '0.68rem' }} onClick={onToggleOpen}>Done</button>
+          </div>
+          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+            <input
+              type="color"
+              aria-label={`${label} spectrum picker`}
+              value={spectrumVal}
+              onChange={(e) => onChange(e.target.value)}
+              style={{ width: 38, height: 28, cursor: 'pointer', border: 0, background: 'transparent' }}
+            />
+            <span className="muted" style={{ fontSize: '0.68rem' }}>Hex:</span>
+            <CssFieldInput
+              value={explicitVal || renderedVal || ''}
+              placeholder="#1C69D4"
+              title="Paste exact hex code"
+              validate={(v) => SAFE_COLOR_CSS_RE.test(v)}
+              onCommit={(v) => onChange(v)}
+            />
+          </div>
+          <div style={{ display: 'grid', gap: '0.25rem' }}>
+            <span className="muted" style={{ fontSize: '0.66rem', fontWeight: 700, textTransform: 'uppercase' }}>Palette</span>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '0.3rem' }}>
+              {paletteColors.slice(0, 12).map((sw, idx) => (
+                <button
+                  key={`${sw}-${idx}`}
+                  type="button"
+                  title={sw}
+                  aria-label={`Swatch ${sw}`}
+                  onClick={() => onChange(sw)}
+                  style={{
+                    height: 22,
+                    borderRadius: 6,
+                    border: displayColor.toLowerCase() === sw.toLowerCase() ? '2px solid #3b82f6' : '1px solid rgba(255,255,255,0.2)',
+                    background: sw,
+                    cursor: 'pointer',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Props) {
   const [stories, setStories] = useState<Story[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -145,6 +284,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [confirmDeletePart, setConfirmDeletePart] = useState<{ sectionId: string; partPath: string } | null>(null);
   const [dragImageIdx, setDragImageIdx] = useState<number | null>(null);
   const [computedStyles, setComputedStyles] = useState<Record<string, string> | null>(null);
+  const [openColorKey, setOpenColorKey] = useState<'text' | 'background' | 'border' | null>(null);
   const contentInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [openHistoryMenuId, setOpenHistoryMenuId] = useState<string | null>(null);
 
@@ -234,6 +374,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         setConfirmDeleteSecId(null);
         setConfirmDeletePart(null);
         setComputedStyles(null);
+        setOpenColorKey(null);
         setOpenHistoryMenuId(null);
       })
       .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Failed to load story'));
@@ -353,6 +494,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     setConfirmDeleteSecId(null);
     setConfirmDeletePart(null);
     setComputedStyles(null);
+    setOpenColorKey(null);
     iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: '', partPath: '' }, '*');
     if (nextPanel) setLeftPanel(nextPanel);
     else if (leftPanel === 'inspector') setLeftPanel('sections');
@@ -958,6 +1100,14 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     const nextPartStyles = { ...(sec.widget.partStyles ?? {}) };
     if (Object.keys(merged).length) nextPartStyles[partPath] = merged;
     else delete nextPartStyles[partPath];
+    const targetName = partPath === '__root__' ? getWidgetLabel(sec) : formatPartLabel(partPath);
+    const customColorMsg = patch.color !== undefined
+      ? `Set ${targetName} text color to ${patch.color || 'default'}`
+      : patch.backgroundColor !== undefined
+        ? `Set ${targetName} background to ${patch.backgroundColor || 'transparent'}`
+        : patch.borderColor !== undefined
+          ? `Set ${targetName} border color to ${patch.borderColor || 'none'}`
+          : null;
     commitPage(
       {
         ...page,
@@ -968,8 +1118,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         ),
       },
       {
-        label: `Styled ${partPath === '__root__' ? getWidgetLabel(sec) : formatPartLabel(partPath)}`,
-        detail: styleLabel,
+        label: customColorMsg || `Styled ${targetName}`,
+        detail: customColorMsg ? undefined : styleLabel,
         kind: 'style',
         sectionId,
         controlKey: `sec:${sectionId}:part:${partPath}:style:${styleLabel}`,
@@ -1310,18 +1460,64 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   );
 
   const renderAiComposer = () => {
+    const heroSec = page.sections[0];
+    const heroDef = heroSec ? widgets.find((w) => w.type === heroSec.widget.type) : undefined;
+    const activeSec = selectedSec ?? heroSec;
+    const activeDef = selectedDef ?? heroDef;
+
     if (!selectedSec || !selectedDef) {
       return (
-        <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.55rem' }}>
-          <div style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
-            Nothing selected. Click any element on the canvas to target it, or adjust story-wide controls:
+        <div style={{ display: 'grid', gap: '0.55rem' }}>
+          <div style={{ background: 'var(--surface)', padding: '0.65rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.45rem' }}>
+            <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
+              Story-wide controls (nothing selected):
+            </div>
+            <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+              <button className="btn btn-sm" onClick={() => setLeftPanel('styles')}>Styles</button>
+              <button className="btn btn-sm" onClick={() => setLeftPanel('header')}>Header</button>
+              <button className="btn btn-sm" onClick={() => setLeftPanel('footer')}>Footer</button>
+              <button className="btn btn-sm" onClick={() => setLeftPanel('settings')}>Settings</button>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-            <button className="btn btn-sm" onClick={() => setLeftPanel('styles')}>Styles</button>
-            <button className="btn btn-sm" onClick={() => setLeftPanel('header')}>Header</button>
-            <button className="btn btn-sm" onClick={() => setLeftPanel('footer')}>Footer</button>
-            <button className="btn btn-sm" onClick={() => setLeftPanel('settings')}>Settings</button>
-          </div>
+          {activeSec && activeDef && (
+            <div style={{ background: 'var(--surface)', padding: '0.7rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.45rem' }}>
+              <div style={{ fontSize: '0.74rem', color: 'var(--muted)' }}>
+                Ask AI across story ({CREDIT_COSTS.aiRewrite} cr)
+              </div>
+              <div style={{ display: 'flex', gap: '0.35rem' }}>
+                <input
+                  className="input"
+                  placeholder="Ask anything... e.g. make this headline navy"
+                  value={aiPromptText}
+                  onChange={(e) => setAiPromptText(e.target.value)}
+                />
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={balance < CREDIT_COSTS.aiRewrite || !aiPromptText.trim()}
+                  onClick={async () => {
+                    const promptUsed = aiPromptText;
+                    const res = await api.aiAction(story.id, activeSec.id, 'custom_prompt', { prompt: promptUsed });
+                    onBalanceChange(res.balance);
+                    setStory(res.story);
+                    const targetLabel = res.modifiedPartPath ? formatPartLabel(res.modifiedPartPath) : activeDef.name;
+                    commitPage(res.story.page, {
+                      label: `AI updated ${targetLabel}`,
+                      detail: promptUsed.slice(0, 70),
+                      kind: 'ai',
+                      sectionId: activeSec.id,
+                    });
+                    if (res.modifiedPartPath) {
+                      setSelectedSecId(activeSec.id);
+                      setSelectedSubPart(res.modifiedPartPath);
+                    }
+                    setAiPromptText('');
+                  }}
+                >
+                  Send
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       );
     }
@@ -1332,6 +1528,27 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         ? formatPartLabel(selectedSubPart)
         : selectedDef.name;
 
+    const runAiPrompt = async (promptText: string) => {
+      const scopedPart = inspectorMode === 'widget' && selectedSubPart ? selectedSubPart : undefined;
+      const res = await api.aiAction(story.id, selectedSec.id, 'custom_prompt', {
+        prompt: promptText,
+        ...(scopedPart ? { partPath: scopedPart } : {}),
+      });
+      onBalanceChange(res.balance);
+      setStory(res.story);
+      const changedLabel = res.modifiedPartPath ? formatPartLabel(res.modifiedPartPath) : targetName;
+      commitPage(res.story.page, {
+        label: `AI updated ${changedLabel}`,
+        detail: promptText.slice(0, 70),
+        kind: 'ai',
+        sectionId: selectedSec.id,
+      });
+      if (res.modifiedPartPath && !selectedSubPart) {
+        setSelectedSubPart(res.modifiedPartPath);
+      }
+      setAiPromptText('');
+    };
+
     return (
       <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
         <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
@@ -1340,30 +1557,14 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         <div style={{ display: 'flex', gap: '0.35rem' }}>
           <input
             className="input"
-            placeholder={selectedSubPart ? 'e.g. Make this gold, round corners...' : 'Make headline punchier...'}
+            placeholder="Make this headline navy or #1C69D4..."
             value={aiPromptText}
             onChange={(e) => setAiPromptText(e.target.value)}
           />
           <button
             className="btn btn-sm btn-primary"
             disabled={balance < CREDIT_COSTS.aiRewrite || !aiPromptText.trim()}
-            onClick={async () => {
-              const promptUsed = aiPromptText;
-              const scopedPart = inspectorMode === 'widget' && selectedSubPart ? selectedSubPart : undefined;
-              const res = await api.aiAction(story.id, selectedSec.id, 'custom_prompt', {
-                prompt: promptUsed,
-                ...(scopedPart ? { partPath: scopedPart } : {}),
-              });
-              onBalanceChange(res.balance);
-              setStory(res.story);
-              commitPage(res.story.page, {
-                label: `AI edited ${targetName}`,
-                detail: promptUsed.slice(0, 70),
-                kind: 'ai',
-                sectionId: selectedSec.id,
-              });
-              setAiPromptText('');
-            }}
+            onClick={() => runAiPrompt(aiPromptText)}
           >
             Send
           </button>
@@ -1389,6 +1590,24 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
               {act}
             </button>
           ))}
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={balance < CREDIT_COSTS.aiRewrite}
+            title="Ask AI to set headline navy"
+            onClick={() => runAiPrompt('make this headline navy')}
+          >
+            Navy
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={balance < CREDIT_COSTS.aiRewrite}
+            title="Ask AI to apply brand blue #1C69D4"
+            onClick={() => runAiPrompt('use our brand blue #1C69D4')}
+          >
+            #1C69D4
+          </button>
         </div>
       </div>
     );
@@ -1399,8 +1618,6 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     const st: PartStyle = selectedSec.widget.partStyles?.[targetKey] ?? {};
     const cs = computedStyles ?? {};
     const curFont = st.fontFamily || SUPPORTED_FONTS.find((f) => (cs.fontFamily || '').toLowerCase().includes(f.toLowerCase())) || 'inherit';
-    const curColor = st.color || (cs.color && cs.color.startsWith('#') ? cs.color : page.design.textColor);
-    const curBg = st.backgroundColor || (cs.backgroundColor && cs.backgroundColor.startsWith('#') ? cs.backgroundColor : '');
     const curBorderColor = st.borderColor || (cs.borderColor && cs.borderColor.startsWith('#') ? cs.borderColor : '#3b82f6');
     const curWeight = st.fontWeight || (['400', '500', '600', '700', '800'].includes(cs.fontWeight || '') ? (cs.fontWeight as PartStyle['fontWeight']) : '600');
     const curAlign = st.textAlign || (['left', 'center', 'right', 'justify'].includes(cs.textAlign || '') ? (cs.textAlign as PartStyle['textAlign']) : 'left');
@@ -1551,49 +1768,41 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             <span>COLORS</span>
             <a href="/help/customizing/colors-borders-radius" target="_blank" rel="noreferrer" className="muted" style={{ fontSize: '0.7rem' }} onClick={(e) => e.stopPropagation()} title="Colors guide">?</a>
           </summary>
-          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.5rem' }}>
-            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-              <label className="label" style={{ margin: 0, width: 66 }}>Text</label>
-              <input
-                type="color"
-                value={curColor.startsWith('#') ? curColor : '#ffffff'}
-                onChange={(e) => setStyle({ color: e.target.value }, 'color')}
-              />
-              <CssFieldInput
-                value={st.color || ''}
-                placeholder={cs.color || page.design.textColor}
-                title="Text color hex (#rrggbb)"
-                validate={(v) => SAFE_COLOR_CSS_RE.test(v)}
-                onCommit={(v) => setStyle({ color: v }, 'color')}
-              />
-              {st.color && (
-                <button type="button" className="btn btn-sm" style={{ padding: '0.2rem 0.4rem' }} title="Clear text color" onClick={() => setStyle({ color: undefined }, 'color')}>&times;</button>
-              )}
-            </div>
-            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-              <label className="label" style={{ margin: 0, width: 66 }}>Background</label>
-              <input
-                type="color"
-                value={curBg && curBg.startsWith('#') ? curBg : page.design.backgroundColor}
-                onChange={(e) => setStyle({ backgroundColor: e.target.value }, 'backgroundColor')}
-              />
-              <CssFieldInput
-                value={st.backgroundColor || ''}
-                placeholder={cs.backgroundColor || 'transparent'}
-                title="Background color hex or transparent"
-                validate={(v) => SAFE_COLOR_CSS_RE.test(v)}
-                onCommit={(v) => setStyle({ backgroundColor: v }, 'backgroundColor')}
-              />
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ padding: '0.2rem 0.4rem' }}
-                title="Set transparent / clear"
-                onClick={() => setStyle({ backgroundColor: undefined }, 'backgroundColor')}
-              >
-                &times;
-              </button>
-            </div>
+          <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+            {(() => {
+              const paletteSwatches = Array.from(new Set([
+                page.design.accentColor,
+                page.design.textColor,
+                page.design.backgroundColor,
+                ...EDITOR_COLOR_PALETTE,
+              ])).slice(0, 12);
+              return (
+                <>
+                  <ColorControlRow
+                    label="Text"
+                    explicitVal={st.color}
+                    renderedVal={cs.color}
+                    fallbackHex={page.design.textColor}
+                    paletteColors={paletteSwatches}
+                    isOpen={openColorKey === 'text'}
+                    onToggleOpen={() => setOpenColorKey(openColorKey === 'text' ? null : 'text')}
+                    onChange={(v) => setStyle({ color: v }, 'color')}
+                    onClear={() => setStyle({ color: undefined }, 'color')}
+                  />
+                  <ColorControlRow
+                    label="Background"
+                    explicitVal={st.backgroundColor}
+                    renderedVal={cs.backgroundColor}
+                    fallbackHex={page.design.backgroundColor}
+                    paletteColors={paletteSwatches}
+                    isOpen={openColorKey === 'background'}
+                    onToggleOpen={() => setOpenColorKey(openColorKey === 'background' ? null : 'background')}
+                    onChange={(v) => setStyle({ backgroundColor: v }, 'backgroundColor')}
+                    onClear={() => setStyle({ backgroundColor: undefined }, 'backgroundColor')}
+                  />
+                </>
+              );
+            })()}
           </div>
         </details>
 
@@ -1713,32 +1922,17 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 />
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-              <label className="label" style={{ margin: 0, width: 48 }}>Color</label>
-              <input
-                type="color"
-                value={curBorderColor.startsWith('#') ? curBorderColor : '#3b82f6'}
-                onChange={(e) => setStyle({ borderColor: e.target.value, borderWidth: st.borderWidth ?? '1px' }, 'borderColor')}
-              />
-              <CssFieldInput
-                value={st.borderColor || ''}
-                placeholder={cs.borderColor || 'none'}
-                title="Border color hex"
-                validate={(v) => SAFE_COLOR_CSS_RE.test(v)}
-                onCommit={(v) => setStyle({ borderColor: v }, 'borderColor')}
-              />
-              {(st.borderColor || st.borderWidth !== undefined || st.borderRadius !== undefined) && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ padding: '0.2rem 0.4rem' }}
-                  title="Clear border"
-                  onClick={() => setStyle({ borderWidth: undefined, borderRadius: undefined, borderColor: undefined }, 'clearBorder')}
-                >
-                  &times;
-                </button>
-              )}
-            </div>
+            <ColorControlRow
+              label="Color"
+              explicitVal={st.borderColor}
+              renderedVal={cs.borderColor}
+              fallbackHex="#3b82f6"
+              paletteColors={Array.from(new Set([page.design.accentColor, page.design.textColor, page.design.backgroundColor, ...EDITOR_COLOR_PALETTE])).slice(0, 12)}
+              isOpen={openColorKey === 'border'}
+              onToggleOpen={() => setOpenColorKey(openColorKey === 'border' ? null : 'border')}
+              onChange={(v) => setStyle({ borderColor: v, ...(v && st.borderWidth === undefined ? { borderWidth: '1px' } : {}) }, 'borderColor')}
+              onClear={() => setStyle({ borderWidth: undefined, borderRadius: undefined, borderColor: undefined }, 'clearBorder')}
+            />
           </div>
         </details>
 

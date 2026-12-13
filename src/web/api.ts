@@ -175,7 +175,7 @@ export const api = {
     action: 'rewrite' | 'shorten' | 'tone' | 'swap_image' | 'ai_spotlight' | 'custom_prompt',
     opts?: { tone?: string; prompt?: string; partPath?: string },
   ) =>
-    apiFetch<{ story: Story; balance: number; cost: number }>(`/api/stories/${id}/ai-action`, {
+    apiFetch<{ story: Story; balance: number; cost: number; modifiedPartPath?: string }>(`/api/stories/${id}/ai-action`, {
       method: 'POST',
       body: JSON.stringify({ sectionId, action, ...(opts ?? {}) }),
     }),

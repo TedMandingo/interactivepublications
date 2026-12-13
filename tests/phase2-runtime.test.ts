@@ -20,6 +20,7 @@ import {
   findImageListProp,
   formatPartLabel,
   getParentPartPath,
+  inferTargetPartFromPrompt,
   moveArrayPart,
   reorderArrayPartRelative,
   setPartValue,
@@ -297,7 +298,7 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
   it('validates and renders universal Customize CSS (typography, per-side spacing, size, border radius, and __root__)', () => {
     const bpDef = WIDGET_DEFINITIONS.find((w) => w.type === 'book-page')!;
     const fullCustomize = validateWidgetInstance({
-      type: 'book-page',
+      type: 'book-page' as const,
       props: structuredClone(bpDef.defaultProps),
       partStyles: {
         __root__: {
@@ -325,7 +326,7 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
     assert.equal(fullCustomize.ok, true);
 
     const badCustomize = validateWidgetInstance({
-      type: 'book-page',
+      type: 'book-page' as const,
       props: structuredClone(bpDef.defaultProps),
       partStyles: {
         heading: {
@@ -348,5 +349,37 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
     assert.ok(html.includes('font-size:5rem !important'));
     assert.ok(html.includes('text-transform:uppercase !important'));
     assert.ok(html.includes('text-align:justify !important'));
+
+    // Honest hover selector scoped to collections and the active section in preview
+    const previewHtml = renderStory({
+      title: 'Hover Scope Preview',
+      design: DEFAULT_DESIGN_TOKENS,
+      sections: [{ id: 'sec-cust', origin: 'manual', widget: fullCustomize.value }],
+    }, { editorSelectedSectionId: 'sec-cust' });
+    assert.ok(previewHtml.includes('[data-sc-widget="sec-cust"] [data-sc-part]:hover'));
+    assert.ok(!/(^|\n)\s*\[data-sc-part\]:hover/.test(previewHtml));
+  });
+
+  it('infers headline part and applies navy / brand-blue color prompts cleanly', () => {
+    const bpDef = WIDGET_DEFINITIONS.find((d) => d.type === 'book-page')!;
+    const base = {
+      schemaVersion: bpDef.schemaVersion,
+      type: 'book-page' as const,
+      props: structuredClone(bpDef.defaultProps),
+    };
+    const originalHeading = String((base.props as Record<string, unknown>).heading);
+
+    assert.equal(inferTargetPartFromPrompt(base, 'make this headline navy'), 'heading');
+    assert.equal(inferTargetPartFromPrompt(base, 'use our brand blue #1C69D4'), 'heading');
+    assert.equal(inferTargetPartFromPrompt(base, 'make the subtitle warmer'), 'byline');
+    assert.equal(inferTargetPartFromPrompt(base, 'summarize the key findings'), null);
+
+    const navyApplied = applyPartAiPrompt(base, 'heading', 'custom_prompt', { prompt: 'make this headline navy' });
+    assert.equal(navyApplied.partStyles?.heading?.color, '#1e3a8a');
+    assert.equal((navyApplied.props as Record<string, unknown>).heading, originalHeading);
+
+    const brandBlueApplied = applyPartAiPrompt(base, 'heading', 'custom_prompt', { prompt: 'use our brand blue #1C69D4' });
+    assert.equal(brandBlueApplied.partStyles?.heading?.color, '#1c69d4');
+    assert.equal((brandBlueApplied.props as Record<string, unknown>).heading, originalHeading);
   });
 });

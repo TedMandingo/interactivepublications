@@ -284,34 +284,88 @@ export function findImageListProp(
 }
 
 const COLOR_WORDS: Record<string, string> = {
+  navy: '#1e3a8a',
+  midnight: '#0f172a',
   gold: '#facc15',
   amber: '#f59e0b',
   yellow: '#eab308',
   blue: '#3b82f6',
+  'brand blue': '#1c69d4',
   sky: '#38bdf8',
+  cyan: '#06b6d4',
   indigo: '#6366f1',
   purple: '#a855f7',
+  violet: '#8b5cf6',
   pink: '#ec4899',
+  rose: '#f43f5e',
+  coral: '#fb7185',
   red: '#ef4444',
   crimson: '#dc2626',
+  maroon: '#881337',
   green: '#22c55e',
   emerald: '#10b981',
   teal: '#14b8a6',
+  lime: '#84cc16',
   orange: '#f97316',
   white: '#ffffff',
+  cream: '#fef3c7',
+  beige: '#f5f5dc',
   black: '#09090b',
   muted: '#a1a1aa',
+  slate: '#64748b',
+  silver: '#cbd5e1',
   gray: '#9ca3af',
   grey: '#9ca3af',
+  transparent: 'transparent',
 };
 
-function detectColorFromPrompt(promptLower: string): string | undefined {
+export function detectColorFromPrompt(promptLower: string): string | undefined {
   const hexMatch = promptLower.match(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/i);
-  if (hexMatch) return hexMatch[0];
+  if (hexMatch) return hexMatch[0].toLowerCase();
+  if (/\bbrand blue\b/i.test(promptLower)) return COLOR_WORDS['brand blue'];
   for (const [word, hex] of Object.entries(COLOR_WORDS)) {
+    if (word.includes(' ')) continue;
     if (new RegExp(`\\b${word}\\b`, 'i').test(promptLower)) return hex;
   }
   return undefined;
+}
+
+/**
+ * Infers the target partPath (e.g. 'heading', 'subheading', 'ctaLabel', '__root__')
+ * from a natural-language chat prompt when no sub-part is explicitly selected.
+ */
+export function inferTargetPartFromPrompt(instance: WidgetInstance, prompt: string): string | null {
+  const lower = prompt.toLowerCase();
+  const props = instance.props;
+  if (/\b(headline|heading|h1|h2|title)\b/.test(lower)) {
+    if (typeof props.heading === 'string') return 'heading';
+    if (typeof props.sentence === 'string') return 'sentence';
+    if (typeof props.productTitle === 'string') return 'productTitle';
+  }
+  if (/\b(subheading|subtitle|kicker|eyebrow|byline|takeaway)\b/.test(lower)) {
+    if (typeof props.subheading === 'string') return 'subheading';
+    if (typeof props.takeaway === 'string') return 'takeaway';
+    if (typeof props.kicker === 'string') return 'kicker';
+    if (typeof props.eyebrow === 'string') return 'eyebrow';
+    if (typeof props.byline === 'string') return 'byline';
+  }
+  if (/\b(paragraph|paragraphs|body|copy|text)\b/.test(lower)) {
+    if (Array.isArray(props.paragraphs) && props.paragraphs.length) return 'paragraphs[0]';
+    if (typeof props.body === 'string') return 'body';
+    if (typeof props.subheading === 'string') return 'subheading';
+  }
+  if (/\b(button|cta)\b/.test(lower)) {
+    if (typeof props.ctaLabel === 'string') return 'ctaLabel';
+    if (typeof props.submitLabel === 'string') return 'submitLabel';
+  }
+  if (/\b(background|card|box|container|section|border|corner|corners|radius)\b/.test(lower) || detectColorFromPrompt(lower)) {
+    // If prompt says "change color to white" while only one headline exists or whole section selected, target heading if color word without container words, else __root__
+    if (detectColorFromPrompt(lower) && typeof props.heading === 'string' && !/\b(background|bg|card|box|container|section|border)\b/.test(lower)) {
+      return 'heading';
+    }
+    return '__root__';
+  }
+  return null;
 }
 
 export function applyPartAiPrompt(
@@ -376,8 +430,8 @@ export function applyPartAiPrompt(
     }
   }
 
-  const parsed = parsePartPath(partPath);
-  const currentVal = getPartValue(next.props, partPath);
+  const parsed = partPath === '__root__' ? null : parsePartPath(partPath);
+  const currentVal = parsed ? getPartValue(next.props, partPath) : undefined;
   const shouldEditText = action !== 'custom_prompt' || (!didStyle && Boolean(prompt)) || /\b(rewrite|shorten|text|copy|rename|say|change text)\b/.test(promptLower);
 
   if (shouldEditText && parsed) {

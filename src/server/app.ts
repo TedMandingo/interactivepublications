@@ -19,7 +19,7 @@ import { buildDeterministicInlineImageUri, buildRocketFrameSvg } from '../core/r
 import { getTemplateById, TEMPLATE_CATEGORIES, TEMPLATES } from '../core/templates.ts';
 import { DUMMY_ASSETS, getDummyAsset } from '../core/dummy-content.ts';
 import { exportStoryToZip } from '../core/zip.ts';
-import { applyPartAiPrompt } from '../core/subparts.ts';
+import { applyPartAiPrompt, inferTargetPartFromPrompt } from '../core/subparts.ts';
 import { AppStore } from './store.ts';
 import { handleMcpJsonRpc, TokenBucketRateLimiter, type McpAuthContext } from './mcp.ts';
 
@@ -696,12 +696,18 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
             });
             const nextPage: Page = structuredClone(story.page);
             const sec = nextPage.sections.find((s) => s.id === body.sectionId);
+            let modifiedPartPath: string | undefined;
             if (sec) {
-              if (body.partPath && body.partPath.trim()) {
-                sec.widget = applyPartAiPrompt(sec.widget, body.partPath.trim(), body.action, {
+              const inferredPart = !body.partPath?.trim() && body.prompt?.trim()
+                ? inferTargetPartFromPrompt(sec.widget, body.prompt)
+                : null;
+              const effectivePart = body.partPath?.trim() || inferredPart || '';
+              if (effectivePart) {
+                sec.widget = applyPartAiPrompt(sec.widget, effectivePart, body.action, {
                   tone: body.tone,
                   prompt: body.prompt,
                 });
+                modifiedPartPath = effectivePart === '__root__' ? undefined : effectivePart;
               } else if (body.prompt && body.prompt.trim()) {
                 if (typeof sec.widget.props.heading === 'string') {
                   sec.widget.props.heading = `${sec.widget.props.heading} — ${body.prompt.trim().slice(0, 60)}`;
@@ -730,7 +736,7 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
               page: nextPage,
               checkpointLabel: `AI ${body.action}`,
             });
-            json(res, 200, { story: updated, balance: store.getCreditBalance(workspace.id), cost });
+            json(res, 200, { story: updated, balance: store.getCreditBalance(workspace.id), cost, ...(modifiedPartPath ? { modifiedPartPath } : {}) });
             return;
           }
 

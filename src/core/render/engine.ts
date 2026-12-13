@@ -269,7 +269,14 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
         [data-sc-widget] { position: relative; cursor: pointer; transition: outline-color 120ms ease; user-select: none; }
         [data-sc-widget] img, [data-sc-widget] a { -webkit-user-drag: none; }
         [data-sc-widget]:hover { outline: 2px dashed rgba(59, 130, 246, 0.72); outline-offset: -2px; }
-        [data-sc-part]:hover { outline: 1.5px dashed rgba(96, 165, 250, 0.85); outline-offset: 2px; border-radius: 4px; }
+        ${hasSelection ? `[data-sc-widget="${escapeAttr(opts.editorSelectedSectionId!)}"] [data-sc-part]:hover,` : ''}
+        [data-sc-widget-type="stacking-cards"] [data-sc-part]:hover,
+        [data-sc-widget-type="stacking-images"] [data-sc-part]:hover,
+        [data-sc-widget-type="carousel"] [data-sc-part]:hover,
+        [data-sc-widget-type="slideshow"] [data-sc-part]:hover,
+        [data-sc-widget-type="bento-grid"] [data-sc-part]:hover,
+        [data-sc-widget-type="expanding-strip"] [data-sc-part]:hover,
+        [data-sc-widget-type="split-scroll"] [data-sc-part]:hover { outline: 1.5px dashed rgba(96, 165, 250, 0.85); outline-offset: 2px; border-radius: 4px; }
         ${
           hasSelection && !selectedPart
             ? `[data-sc-widget="${escapeAttr(opts.editorSelectedSectionId!)}"] { outline: 2px solid #3b82f6 !important; outline-offset: -2px; }`

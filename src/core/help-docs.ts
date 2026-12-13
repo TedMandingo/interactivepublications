@@ -216,7 +216,21 @@ export const HELP_CATEGORIES: HelpCategory[] = [
     name: 'Customizing the look',
     description: 'Colors, typography, spacing, section backgrounds, and the 3-tier theme cascade.',
     articles: [
-      { slug: 'change-headline-color', title: 'Change a section’s colors', summary: 'Override Accent or Background per section without breaking global tokens.', sections: [{ heading: 'Theme cascade', body: 'Global Design Tokens -> Section Theme Override -> Widget Props. Reset any section override in one click.' }] },
+      {
+        slug: 'change-headline-color',
+        title: 'Change a headline’s color',
+        summary: 'Pick a swatch or paste a hex color in Customize — or ask the AI chat directly.',
+        sections: [
+          {
+            heading: 'With the Customize panel',
+            body: '1) Click the headline you want to style on the canvas. 2) Switch to the Customize tab in the right-hand Inspector. 3) Under Colors, click the Text swatch to open the 12-swatch Palette, adjust the spectrum picker, or paste a hex value (like #1C69D4). Every change updates the live canvas immediately and autosaves. Tip: The Color control always reflects the headline’s live rendered color — so if the AI updated it to blue, the swatch shows that exact blue rather than guessing.',
+          },
+          {
+            heading: 'Or just ask the chat',
+            body: 'With a headline selected — or directly from the story-wide Ask anything... prompt — ask "make this headline navy" or "use our brand blue #1C69D4". ScrollCraft targets the headline part automatically, logs the exact hex change in chat history, and syncs the Customize swatch.',
+          },
+        ],
+      },
       { slug: 'text-and-fonts', title: 'Typography & custom fonts', summary: 'Select built-in heading/body fonts or specify custom font families.', sections: [{ heading: 'Type ramp', body: 'All widgets read --sc-heading-font and --sc-body-font so changing fonts updates every section consistently.' }] },
       { slug: 'text-styling', title: 'Text styling', summary: 'Format headings and paragraphs with font, size, weight, line height, spacing, alignment, case, and decoration.', sections: [{ heading: 'Typography controls', body: 'Select any text element and open Customize -> Typography to adjust Font, Size (px/rem), Weight, Line height, Letter spacing, Style (Normal/Italic), 4-way Alignment, Case (Aa/AA/aa), and Decoration.' }] },
       { slug: 'colors-borders-radius', title: 'Colors, borders & radius', summary: 'Pick swatches or paste hex codes for text, background, border width, border color, and rounded corners.', sections: [{ heading: 'Colors & Borders', body: 'Set Text and Background colors (or transparent), add border width and color, round corners with Radius, or click Reset to defaults anytime.' }] },
