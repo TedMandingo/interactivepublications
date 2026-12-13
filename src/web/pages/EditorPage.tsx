@@ -62,7 +62,10 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [selectedSecId, setSelectedSecId] = useState<string>('');
 
   // Original 2-pane left sidebar state
-  const [leftPanel, setLeftPanel] = useState<'sections' | 'inspector' | 'styles' | 'header' | 'footer' | 'settings'>('sections');
+  const [leftPanel, setLeftPanel] = useState<'sections' | 'add' | 'inspector' | 'styles' | 'header' | 'footer' | 'settings'>('sections');
+  const [addSearch, setAddSearch] = useState('');
+  const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const [editorNotice, setEditorNotice] = useState<string | null>(null);
   const [inspectorMode, setInspectorMode] = useState<'widget' | 'section'>('widget');
   const [spreadsheetPaste, setSpreadsheetPaste] = useState('');
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
@@ -626,6 +629,32 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     );
   }
 
+  const insertWidgetAt = (widgetType: WidgetType, afterIndex?: number | null, customProps?: Record<string, unknown>, customLabel?: string) => {
+    if (!page) return;
+    const def = widgets.find((w) => w.type === widgetType);
+    if (!def) return;
+    const targetIdx = afterIndex !== undefined && afterIndex !== null ? afterIndex : page.sections.length - 1;
+    const targetSec = page.sections[targetIdx];
+    const newSec: Section = {
+      id: `sec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      origin: 'manual',
+      ...(targetSec?.layout ? { layout: structuredClone(targetSec.layout) } : {}),
+      widget: {
+        schemaVersion: def.schemaVersion,
+        type: def.type,
+        props: { ...structuredClone(def.defaultProps), ...(customProps ?? {}) },
+      },
+    };
+    const next = [...page.sections];
+    next.splice(targetIdx + 1, 0, newSec);
+    commitPage({ ...page, sections: next });
+    setSelectedSecId(newSec.id);
+    setLeftPanel('inspector');
+    setEditorNotice(
+      `Placed ${customLabel || def.name} in a new section below (one widget per section${targetSec?.layout ? ', matching background' : ''}).`,
+    );
+  };
+
   // ── 2-PANE EDITOR (matched 100% to app.scrollytelling.ai/edit/...) ──────────
   const selectedSec = page.sections.find((s) => s.id === selectedSecId) ?? page.sections[0];
   const selectedDef = selectedSec ? widgets.find((w) => w.type === selectedSec.widget.type) : undefined;
@@ -697,7 +726,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
           <button className="btn btn-sm" style={{ color: 'var(--warn)' }} onClick={() => navigate('/settings?tab=billing')}>
             &#9889; {balance}
           </button>
-          <button className="btn btn-sm" onClick={() => { setInsertAfterIndex(null); setShowAddModal(true); }}>+ Add element</button>
+          <button className={`btn btn-sm ${leftPanel === 'add' ? 'btn-primary' : ''}`} onClick={() => { setInsertAfterIndex(null); setLeftPanel(leftPanel === 'add' ? 'sections' : 'add'); }}>+ Add element</button>
           <button className="btn btn-sm btn-primary" onClick={() => setShowPublishModal(true)}>Publish story</button>
         </div>
       </div>
@@ -708,13 +737,149 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
           <aside className="editor-left-pane">
             <div className="editor-left-scroll">
               {errorMsg && <div className="err-box" style={{ marginBottom: '0.75rem' }}>{errorMsg}</div>}
+              {editorNotice && (
+                <div className="warn-box" style={{ marginBottom: '0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                  <span>{editorNotice}</span>
+                  <div style={{ display: 'flex', gap: '0.25rem', flexShrink: 0 }}>
+                    {undoStack.length > 0 && <button className="btn btn-sm" onClick={() => { undo(); setEditorNotice(null); }}>Undo</button>}
+                    <button className="btn btn-sm" onClick={() => setEditorNotice(null)}>x</button>
+                  </div>
+                </div>
+              )}
+
+              {/* PANEL 0: ADD ELEMENT PALETTE (Basic + Widgets, live themed previews, drag-to-place & ? guides) */}
+              {leftPanel === 'add' && (() => {
+                const q = addSearch.trim().toLowerCase();
+                const BASIC_ITEMS: Array<{ label: string; type: WidgetType; helpSlug: string; props: Record<string, unknown> }> = [
+                  { label: 'Heading', type: 'focus-text', helpSlug: 'focus-text', props: { kicker: 'Section Heading', sentence: 'Lead with one crisp visual thesis.' } },
+                  { label: 'Paragraph', type: 'book-page', helpSlug: 'book-page', props: { heading: 'Narrative Passage', byline: 'Section copy', paragraphs: ['Write clear editorial paragraphs that reveal smoothly as readers scroll.', 'Keep one clear idea per section for maximum retention.'] } },
+                  { label: 'Image', type: 'stacking-images', helpSlug: 'stacking-images', props: { heading: 'Feature Photography' } },
+                  { label: 'Video', type: 'video-background', helpSlug: 'video-background', props: { heading: 'Ambient Video Section' } },
+                  { label: 'Button', type: 'custom', helpSlug: 'custom', props: { heading: 'Ready to explore?', body: 'Follow up with a clear call to action.', ctaLabel: 'Learn more', ctaUrl: 'https://example.com' } },
+                ];
+                const filteredBasic = BASIC_ITEMS.filter((b) => !q || b.label.toLowerCase().includes(q));
+                const filteredWidgets = widgets.filter((w) => !q || w.name.toLowerCase().includes(q) || w.group.toLowerCase().includes(q));
+
+                return (
+                  <div style={{ display: 'grid', gap: '0.85rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong>Add element</strong>
+                      <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
+                    </div>
+                    <input
+                      className="input"
+                      placeholder="Search Basic or Widgets..."
+                      value={addSearch}
+                      onChange={(e) => setAddSearch(e.target.value)}
+                    />
+                    <div className="muted" style={{ fontSize: '0.73rem' }}>
+                      Click a card or drag it onto the canvas or sections list. One widget per section.
+                    </div>
+
+                    {filteredBasic.length > 0 && (
+                      <div style={{ display: 'grid', gap: '0.4rem' }}>
+                        <div className="muted" style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase' }}>Basic</div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+                          {filteredBasic.map((b) => (
+                            <div
+                              key={b.label}
+                              draggable
+                              onDragStart={(e) => {
+                                e.dataTransfer.setData('application/x-scrollcraft-widget', b.type);
+                                e.dataTransfer.setData('application/x-scrollcraft-label', b.label);
+                              }}
+                              onClick={() => insertWidgetAt(b.type, insertAfterIndex, b.props, b.label)}
+                              style={{
+                                background: page.design.backgroundColor,
+                                color: page.design.textColor,
+                                border: `1px solid ${page.design.accentColor}55`,
+                                borderRadius: 10,
+                                padding: '0.55rem',
+                                cursor: 'grab',
+                                display: 'grid',
+                                gap: '0.3rem',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <strong style={{ fontSize: '0.78rem' }}>{b.label}</strong>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  style={{ padding: '0.1rem 0.35rem', fontSize: '0.68rem' }}
+                                  title={`Open ${b.label} guide`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    window.open(`/help/elements/${b.helpSlug}`, '_blank');
+                                  }}
+                                >
+                                  ?
+                                </button>
+                              </div>
+                              <div style={{ height: 4, width: '42%', borderRadius: 99, background: page.design.accentColor }} />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ display: 'grid', gap: '0.45rem' }}>
+                      <div className="muted" style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase' }}>
+                        Widgets ({filteredWidgets.length})
+                      </div>
+                      {filteredWidgets.map((w) => (
+                        <div
+                          key={w.type}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData('application/x-scrollcraft-widget', w.type);
+                            e.dataTransfer.setData('application/x-scrollcraft-label', w.name);
+                          }}
+                          onClick={() => insertWidgetAt(w.type, insertAfterIndex)}
+                          style={{
+                            background: page.design.backgroundColor,
+                            color: page.design.textColor,
+                            border: `1px solid ${page.design.accentColor}44`,
+                            borderRadius: 10,
+                            padding: '0.6rem',
+                            cursor: 'grab',
+                            display: 'grid',
+                            gap: '0.3rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
+                            <strong style={{ fontSize: '0.8rem' }}>{w.name}</strong>
+                            <div style={{ display: 'flex', gap: '0.25rem', alignItems: 'center' }}>
+                              <span style={{ fontSize: '0.66rem', padding: '0.1rem 0.4rem', borderRadius: 99, background: `${page.design.accentColor}26`, color: page.design.accentColor }}>
+                                {w.editorOnly ? 'editor-only' : w.group}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ padding: '0.1rem 0.38rem', fontSize: '0.68rem' }}
+                                title={`Learn ${w.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  window.open(`/help/elements/${w.type}`, '_blank');
+                                }}
+                              >
+                                ?
+                              </button>
+                            </div>
+                          </div>
+                          <div style={{ fontSize: '0.72rem', opacity: 0.78 }}>{w.summary}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* PANEL 1: SECTIONS LIST */}
               {leftPanel === 'sections' && (
                 <div style={{ display: 'grid', gap: '0.65rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <strong style={{ fontSize: '0.86rem' }}>Sections ({page.sections.length})</strong>
-                    <button className="btn btn-sm" onClick={() => { setInsertAfterIndex(null); setShowAddModal(true); }}>+ Add</button>
+                    <button className="btn btn-sm" onClick={() => { setInsertAfterIndex(null); setLeftPanel('add'); }}>+ Add</button>
                   </div>
                   {page.sections.map((sec, idx) => {
                     const def = widgets.find((w) => w.type === sec.widget.type);
@@ -722,11 +887,21 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                     return (
                       <div
                         key={sec.id}
+                        onDragOver={(e) => { e.preventDefault(); setDropTargetIdx(idx); }}
+                        onDragLeave={() => setDropTargetIdx(null)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDropTargetIdx(null);
+                          const droppedType = e.dataTransfer.getData('application/x-scrollcraft-widget') as WidgetType;
+                          const droppedLabel = e.dataTransfer.getData('application/x-scrollcraft-label');
+                          if (droppedType) insertWidgetAt(droppedType, idx, undefined, droppedLabel);
+                        }}
                         onClick={() => { setSelectedSecId(sec.id); setLeftPanel('inspector'); }}
                         style={{
                           padding: '0.7rem',
                           borderRadius: 10,
                           border: `1px solid ${active ? 'var(--border-strong)' : 'var(--border)'}`,
+                          borderBottom: dropTargetIdx === idx ? '3px solid var(--brand-indigo)' : undefined,
                           background: active ? 'var(--surface-2)' : 'var(--surface)',
                           cursor: 'pointer',
                           opacity: sec.hidden ? 0.5 : 1,
@@ -770,7 +945,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           >Dup</button>
                           <button
                             className="btn btn-sm"
-                            onClick={() => { setInsertAfterIndex(idx); setShowAddModal(true); }}
+                            onClick={() => { setInsertAfterIndex(idx); setLeftPanel('add'); }}
                           >+</button>
                           <button
                             className="btn btn-sm btn-danger"
@@ -1460,8 +1635,17 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
           </aside>
         )}
 
-        {/* Center/Right Live Canvas */}
-        <section className="editor-canvas-wrap">
+        {/* Center/Right Live Canvas (supports dropping cards from Add element palette) */}
+        <section
+          className="editor-canvas-wrap"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            const droppedType = e.dataTransfer.getData('application/x-scrollcraft-widget') as WidgetType;
+            const droppedLabel = e.dataTransfer.getData('application/x-scrollcraft-label');
+            if (droppedType) insertWidgetAt(droppedType, null, undefined, droppedLabel);
+          }}
+        >
           <div className="editor-viewport">
             <div
               style={

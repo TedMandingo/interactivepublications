@@ -134,9 +134,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         slug: 'adding-elements',
         title: 'Adding elements',
-        summary: 'Insert any of the 35 public + 5 editor-only widgets into your story.',
+        summary: 'The Add element panel: Basic elements and Widgets, themed card previews, drag-to-canvas placement, and the one-widget-per-section rule.',
         sections: [
-          { heading: 'Add element modal', body: 'Click + Add element in the top bar or + on any section card to insert a widget below it. Sections keep schema validation active at all times.' },
+          { heading: 'Open the panel (Basic + Widgets)', body: 'Click + Add element in the top bar to open the palette alongside the canvas. Cards are organized into Basic (Heading, Paragraph, Image, Video, Button) and Widgets (35+ scroll-driven & chart components), each previewed in your story’s live color tokens with a ? guide button.' },
+          { heading: 'Click or drag onto the canvas', body: 'Click any card to add it right away, or drag it onto a section in the left sidebar or onto the canvas. New elements arrive with sample content so they render immediately.' },
+          { heading: 'One widget per section', body: 'Every section holds one widget. Adding or dropping a new widget into an occupied section automatically creates a new section right below it inheriting the same section background, shows a short notice, and supports 1-click Undo.' },
         ],
       },
       {
