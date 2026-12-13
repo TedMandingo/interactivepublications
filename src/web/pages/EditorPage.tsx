@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import type { Page, Section, Story, Template, WidgetDefinition, WidgetType } from '../../core/types.ts';
 import { checkTokenContrast, SUPPORTED_FONTS } from '../../core/theme.ts';
@@ -6,6 +6,14 @@ import { CREDIT_COSTS } from '../../core/pricing.ts';
 import type { ScenePlan } from '../../core/generation.ts';
 import { SchemaForm } from '../components/SchemaForm.tsx';
 import { UNSPLASH_ARCHITECTURE_PHOTOS } from '../../core/dummy-content.ts';
+import {
+  applyCommittedChange,
+  reorderSectionsRelative,
+  stepRedoChange,
+  stepUndoChange,
+  type ChangeMeta,
+  type HistoryEntry,
+} from '../../core/editor-history.ts';
 
 type Props = {
   storyId?: string;
@@ -59,13 +67,21 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [page, setPage] = useState<Page | null>(null);
   const [undoStack, setUndoStack] = useState<Page[]>([]);
   const [redoStack, setRedoStack] = useState<Page[]>([]);
+  const [chatHistory, setChatHistory] = useState<HistoryEntry[]>([]);
+  const [redoHistory, setRedoHistory] = useState<HistoryEntry[]>([]);
   const [selectedSecId, setSelectedSecId] = useState<string>('');
+  const [selectedSubPart, setSelectedSubPart] = useState<string | null>(null);
+  const [confirmDeleteSecId, setConfirmDeleteSecId] = useState<string | null>(null);
+  const [openHistoryMenuId, setOpenHistoryMenuId] = useState<string | null>(null);
 
   // Original 2-pane left sidebar state
-  const [leftPanel, setLeftPanel] = useState<'sections' | 'add' | 'inspector' | 'styles' | 'header' | 'footer' | 'settings'>('sections');
+  const [leftPanel, setLeftPanel] = useState<'sections' | 'add' | 'inspector' | 'chat' | 'styles' | 'header' | 'footer' | 'settings'>('sections');
   const [addSearch, setAddSearch] = useState('');
-  const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const [dragSecId, setDragSecId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ idx: number; position: 'before' | 'after' } | null>(null);
   const [editorNotice, setEditorNotice] = useState<string | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const canvasMsgHandlerRef = useRef<(ev: MessageEvent) => void>(() => {});
   const [inspectorMode, setInspectorMode] = useState<'widget' | 'section'>('widget');
   const [spreadsheetPaste, setSpreadsheetPaste] = useState('');
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
@@ -138,6 +154,11 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         setPublishSlug(d.story.slug || d.story.page.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''));
         setUndoStack([]);
         setRedoStack([]);
+        setChatHistory([]);
+        setRedoHistory([]);
+        setSelectedSubPart(null);
+        setConfirmDeleteSecId(null);
+        setOpenHistoryMenuId(null);
       })
       .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Failed to load story'));
     api.listSubmissions(storyId).then((r) => setSubmissions(r.submissions)).catch(() => {});
@@ -155,12 +176,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   }, [story?.id, page, editorMode, selectedSecId]);
 
   useEffect(() => {
-    const onMsg = (ev: MessageEvent) => {
-      if (ev.data && typeof ev.data === 'object' && ev.data.type === 'sc:select-section' && typeof ev.data.sectionId === 'string') {
-        setSelectedSecId(ev.data.sectionId);
-        setLeftPanel('inspector');
-      }
-    };
+    const onMsg = (ev: MessageEvent) => canvasMsgHandlerRef.current(ev);
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
   }, []);
@@ -183,39 +199,97 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     return () => clearTimeout(t);
   }, [page, saveState, story?.id]);
 
-  const commitPage = (nextPage: Page) => {
+  const commitPage = (nextPage: Page, meta?: ChangeMeta) => {
+    setConfirmDeleteSecId(null);
+    setOpenHistoryMenuId(null);
     if (page) {
-      setUndoStack((u) => [...u.slice(-24), page]);
-      setRedoStack([]);
+      const res = applyCommittedChange(
+        { currentPage: page, undoStack, redoStack, chatHistory, redoHistory },
+        nextPage,
+        meta ?? { label: 'Updated story', kind: 'edit' },
+      );
+      setUndoStack(res.undoStack);
+      setRedoStack(res.redoStack);
+      setChatHistory(res.chatHistory);
+      setRedoHistory(res.redoHistory);
+      setPage(res.page);
+    } else {
+      setPage(nextPage);
     }
-    setPage(nextPage);
     setSaveState('saving');
   };
 
   const undo = () => {
     if (!undoStack.length || !page) return;
-    const prev = undoStack[undoStack.length - 1];
-    setUndoStack((u) => u.slice(0, -1));
-    setRedoStack((r) => [...r, page]);
-    setPage(prev);
+    const res = stepUndoChange({
+      currentPage: page,
+      undoStack,
+      redoStack,
+      chatHistory,
+      redoHistory,
+    });
+    if (!res) return;
+    setUndoStack(res.undoStack);
+    setRedoStack(res.redoStack);
+    setChatHistory(res.chatHistory);
+    setRedoHistory(res.redoHistory);
+    setPage(res.page);
     setSaveState('saving');
+    setOpenHistoryMenuId(null);
+    setConfirmDeleteSecId(null);
+    setSelectedSubPart(null);
+    if (res.undoneEntry?.sectionId && res.page.sections.some((s) => s.id === res.undoneEntry?.sectionId)) {
+      setSelectedSecId(res.undoneEntry.sectionId);
+    } else if (selectedSecId && !res.page.sections.some((s) => s.id === selectedSecId)) {
+      setSelectedSecId('');
+      if (leftPanel === 'inspector') setLeftPanel('sections');
+    }
   };
 
   const redo = () => {
     if (!redoStack.length || !page) return;
-    const next = redoStack[redoStack.length - 1];
-    setRedoStack((r) => r.slice(0, -1));
-    setUndoStack((u) => [...u, page]);
-    setPage(next);
+    const res = stepRedoChange({
+      currentPage: page,
+      undoStack,
+      redoStack,
+      chatHistory,
+      redoHistory,
+    });
+    if (!res) return;
+    setUndoStack(res.undoStack);
+    setRedoStack(res.redoStack);
+    setChatHistory(res.chatHistory);
+    setRedoHistory(res.redoHistory);
+    setPage(res.page);
     setSaveState('saving');
+    setOpenHistoryMenuId(null);
+    setConfirmDeleteSecId(null);
+  };
+
+  const clearSelection = (nextPanel?: 'sections' | 'add' | 'inspector' | 'chat' | 'styles' | 'header' | 'footer' | 'settings') => {
+    setSelectedSecId('');
+    setSelectedSubPart(null);
+    setConfirmDeleteSecId(null);
+    iframeRef.current?.contentWindow?.postMessage({ type: 'sc:set-selection', sectionId: '' }, '*');
+    if (nextPanel) setLeftPanel(nextPanel);
+    else if (leftPanel === 'inspector') setLeftPanel('sections');
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (showTour) setShowTour(false);
+        else if (confirmDeleteSecId) setConfirmDeleteSecId(null);
+        else if (openHistoryMenuId) setOpenHistoryMenuId(null);
+        else if (showAddModal) setShowAddModal(false);
         else if (editorMode === 'preview') setEditorMode('edit');
-        else if (leftPanel === 'inspector') setLeftPanel('sections');
+        else if (leftPanel === 'add') setLeftPanel('sections');
+        else if (selectedSubPart) {
+          setSelectedSubPart(null);
+          iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart' }, '*');
+        } else if (selectedSecId) {
+          clearSelection();
+        }
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         const tag = (e.target as HTMLElement | null)?.tagName;
@@ -227,7 +301,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editorMode, leftPanel, showTour, undoStack, redoStack, page]);
+  }, [editorMode, leftPanel, showTour, showAddModal, confirmDeleteSecId, openHistoryMenuId, selectedSubPart, selectedSecId, undoStack, redoStack, chatHistory, redoHistory, page]);
 
   // ── HOME DASHBOARD (matched 100% to app.scrollytelling.ai/) ─────────────────
   if (!storyId || !story || !page) {
@@ -629,12 +703,17 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     );
   }
 
+  const getWidgetLabel = (sec?: Section): string => {
+    if (!sec) return 'Section';
+    return widgets.find((w) => w.type === sec.widget.type)?.name || sec.widget.type;
+  };
+
   const insertWidgetAt = (widgetType: WidgetType, afterIndex?: number | null, customProps?: Record<string, unknown>, customLabel?: string) => {
     if (!page) return;
     const def = widgets.find((w) => w.type === widgetType);
     if (!def) return;
     const targetIdx = afterIndex !== undefined && afterIndex !== null ? afterIndex : page.sections.length - 1;
-    const targetSec = page.sections[targetIdx];
+    const targetSec = page.sections[Math.max(0, targetIdx)];
     const newSec: Section = {
       id: `sec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
       origin: 'manual',
@@ -646,17 +725,110 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
       },
     };
     const next = [...page.sections];
-    next.splice(targetIdx + 1, 0, newSec);
-    commitPage({ ...page, sections: next });
+    next.splice(Math.max(0, targetIdx + 1), 0, newSec);
+    commitPage(
+      { ...page, sections: next },
+      { label: `Added ${customLabel || def.name}`, kind: 'add', sectionId: newSec.id },
+    );
     setSelectedSecId(newSec.id);
+    setSelectedSubPart(null);
     setLeftPanel('inspector');
     setEditorNotice(
       `Placed ${customLabel || def.name} in a new section below (one widget per section${targetSec?.layout ? ', matching background' : ''}).`,
     );
   };
 
+  const moveSectionById = (sectionId: string, direction: -1 | 1) => {
+    if (!page) return;
+    const idx = page.sections.findIndex((s) => s.id === sectionId);
+    const nextIdx = idx + direction;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= page.sections.length) return;
+    const copy = [...page.sections];
+    [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
+    const label = getWidgetLabel(page.sections[idx]);
+    commitPage(
+      { ...page, sections: copy },
+      { label: `Moved ${label} ${direction < 0 ? 'up' : 'down'}`, kind: 'move', sectionId },
+    );
+  };
+
+  const reorderSectionByTarget = (fromId: string, targetId: string, position: 'before' | 'after') => {
+    if (!page) return;
+    const nextSecs = reorderSectionsRelative(page.sections, fromId, targetId, position);
+    if (!nextSecs) return;
+    const movedSec = page.sections.find((s) => s.id === fromId);
+    const targetSec = page.sections.find((s) => s.id === targetId);
+    commitPage(
+      { ...page, sections: nextSecs },
+      {
+        label: `Moved ${getWidgetLabel(movedSec)} ${position === 'before' ? 'above' : 'below'} ${getWidgetLabel(targetSec)}`,
+        kind: 'move',
+        sectionId: fromId,
+      },
+    );
+    setSelectedSecId(fromId);
+    setSelectedSubPart(null);
+  };
+
+  const deleteSectionConfirmed = (sectionId: string) => {
+    if (!page) return;
+    if (page.sections.length <= 1) {
+      setConfirmDeleteSecId(null);
+      setEditorNotice('A story requires at least one section.');
+      return;
+    }
+    const sec = page.sections.find((s) => s.id === sectionId);
+    const label = getWidgetLabel(sec);
+    const remaining = page.sections.filter((s) => s.id !== sectionId);
+    setConfirmDeleteSecId(null);
+    commitPage(
+      { ...page, sections: remaining },
+      { label: `Deleted ${label}`, kind: 'delete', sectionId },
+    );
+    if (selectedSecId === sectionId) {
+      setSelectedSecId('');
+      setSelectedSubPart(null);
+      if (leftPanel === 'inspector') setLeftPanel('sections');
+    }
+    setEditorNotice(`Deleted ${label}.`);
+  };
+
+  canvasMsgHandlerRef.current = (ev: MessageEvent) => {
+    if (!ev.data || typeof ev.data !== 'object') return;
+    const msg = ev.data as {
+      type?: string;
+      sectionId?: string;
+      subPartLabel?: string | null;
+      direction?: number;
+      fromSectionId?: string;
+      targetSectionId?: string;
+      position?: 'before' | 'after';
+    };
+    if (msg.type === 'sc:select-section' && typeof msg.sectionId === 'string') {
+      setSelectedSecId(msg.sectionId);
+      setSelectedSubPart(typeof msg.subPartLabel === 'string' ? msg.subPartLabel : null);
+      setConfirmDeleteSecId(null);
+      if (leftPanel !== 'chat') setLeftPanel('inspector');
+    } else if (msg.type === 'sc:clear-selection') {
+      clearSelection(leftPanel === 'inspector' ? 'sections' : undefined);
+    } else if (msg.type === 'sc:move-section' && typeof msg.sectionId === 'string') {
+      moveSectionById(msg.sectionId, msg.direction === -1 ? -1 : 1);
+    } else if (msg.type === 'sc:request-delete-section' && typeof msg.sectionId === 'string') {
+      setSelectedSecId(msg.sectionId);
+      setConfirmDeleteSecId(msg.sectionId);
+    } else if (
+      msg.type === 'sc:reorder-section' &&
+      typeof msg.fromSectionId === 'string' &&
+      typeof msg.targetSectionId === 'string' &&
+      (msg.position === 'before' || msg.position === 'after')
+    ) {
+      reorderSectionByTarget(msg.fromSectionId, msg.targetSectionId, msg.position);
+    }
+  };
+
   // ── 2-PANE EDITOR (matched 100% to app.scrollytelling.ai/edit/...) ──────────
-  const selectedSec = page.sections.find((s) => s.id === selectedSecId) ?? page.sections[0];
+  const selectedIdx = selectedSecId ? page.sections.findIndex((s) => s.id === selectedSecId) : -1;
+  const selectedSec = selectedIdx >= 0 ? page.sections[selectedIdx] : undefined;
   const selectedDef = selectedSec ? widgets.find((w) => w.type === selectedSec.widget.type) : undefined;
   const contrast = checkTokenContrast(page.design);
   const allMedia = [...BUILTIN_MEDIA, ...uploadedMedia];
@@ -667,6 +839,251 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     a.href = URL.createObjectURL(blob);
     a.download = filename;
     a.click();
+  };
+
+  const renderSelectedToolbar = () => {
+    if (!selectedSec || !selectedDef) return null;
+    return (
+      <div style={{ background: 'var(--surface)', border: '1px solid #3b82f688', borderRadius: 10, padding: '0.5rem 0.65rem', display: 'grid', gap: '0.45rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.75rem', flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-sm"
+              style={{ padding: '0.12rem 0.4rem', fontSize: '0.7rem' }}
+              title="Clear selection"
+              onClick={() => clearSelection()}
+            >
+              Story
+            </button>
+            <span className="muted">&#8250;</span>
+            <button
+              className="btn btn-sm"
+              style={{ padding: '0.12rem 0.45rem', fontSize: '0.7rem', color: '#93c5fd', borderColor: '#3b82f666' }}
+              title="Select whole element"
+              onClick={() => {
+                setSelectedSubPart(null);
+                iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart' }, '*');
+              }}
+            >
+              {selectedDef.name}
+            </button>
+            {selectedSubPart && (
+              <>
+                <span className="muted">&#8250;</span>
+                <span className="pill" style={{ fontSize: '0.68rem', borderColor: '#3b82f6', color: '#bfdbfe' }}>{selectedSubPart}</span>
+              </>
+            )}
+          </div>
+          <button
+            className="btn btn-sm"
+            style={{ padding: '0.12rem 0.42rem', fontSize: '0.7rem' }}
+            title={`How to use ${selectedDef.name}`}
+            onClick={() => window.open(`/help/elements/${selectedSec.widget.type}`, '_blank')}
+          >
+            ?
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: '0.25rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-sm"
+            disabled={selectedIdx <= 0}
+            title="Move element up"
+            onClick={() => moveSectionById(selectedSec.id, -1)}
+          >
+            &#8593;
+          </button>
+          <button
+            className="btn btn-sm"
+            disabled={selectedIdx >= page.sections.length - 1}
+            title="Move element down"
+            onClick={() => moveSectionById(selectedSec.id, 1)}
+          >
+            &#8595;
+          </button>
+          <button
+            className="btn btn-sm btn-danger"
+            disabled={page.sections.length <= 1}
+            title="Delete element"
+            onClick={() => setConfirmDeleteSecId(selectedSec.id)}
+          >
+            Delete
+          </button>
+          <button
+            className="btn btn-sm"
+            style={{ marginLeft: 'auto' }}
+            title="Clear selection (Esc)"
+            onClick={() => clearSelection()}
+          >
+            Clear
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderHistoryRow = (entry: HistoryEntry, isLatest: boolean) => (
+    <div
+      key={entry.id}
+      style={{
+        position: 'relative',
+        background: isLatest ? 'rgba(59, 130, 246, 0.08)' : 'var(--surface)',
+        border: `1px solid ${isLatest ? 'rgba(59, 130, 246, 0.45)' : 'var(--border)'}`,
+        borderRadius: 9,
+        padding: '0.5rem 0.65rem',
+        display: 'grid',
+        gap: '0.2rem',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+          <span style={{ fontSize: '0.75rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {entry.label}
+          </span>
+          {entry.tweakCount > 1 && (
+            <span className="pill" style={{ fontSize: '0.65rem', padding: '0.05rem 0.35rem' }} title="Collapsed repeated tweaks into one undo step">
+              &times;{entry.tweakCount}
+            </span>
+          )}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+          <span className="muted" style={{ fontSize: '0.68rem' }}>{entry.timeLabel}</span>
+          {isLatest && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Latest change actions"
+              title="Latest change menu"
+              style={{ padding: '0.08rem 0.4rem', fontSize: '0.78rem' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenHistoryMenuId(openHistoryMenuId === entry.id ? null : entry.id);
+              }}
+            >
+              &#8942;
+            </button>
+          )}
+        </div>
+      </div>
+      {entry.detail && <div className="muted" style={{ fontSize: '0.7rem' }}>{entry.detail}</div>}
+      {isLatest && openHistoryMenuId === entry.id && (
+        <div
+          className="card"
+          style={{
+            position: 'absolute',
+            top: 'calc(100% + 4px)',
+            right: 4,
+            zIndex: 40,
+            padding: '0.35rem',
+            width: 160,
+            display: 'grid',
+            gap: '0.2rem',
+          }}
+        >
+          <button
+            type="button"
+            className="nav-btn"
+            style={{ fontSize: '0.78rem', padding: '0.35rem 0.5rem' }}
+            onClick={() => undo()}
+          >
+            Undo this change
+          </button>
+          {entry.sectionId && page.sections.some((s) => s.id === entry.sectionId) && (
+            <button
+              type="button"
+              className="nav-btn"
+              style={{ fontSize: '0.78rem', padding: '0.35rem 0.5rem' }}
+              onClick={() => {
+                setSelectedSecId(entry.sectionId!);
+                setOpenHistoryMenuId(null);
+                setLeftPanel('inspector');
+              }}
+            >
+              Select element
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderAiComposer = () => {
+    if (!selectedSec || !selectedDef) {
+      return (
+        <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.55rem' }}>
+          <div style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
+            Nothing selected. Click any element on the canvas to target it, or adjust story-wide controls:
+          </div>
+          <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+            <button className="btn btn-sm" onClick={() => setLeftPanel('styles')}>Styles</button>
+            <button className="btn btn-sm" onClick={() => setLeftPanel('header')}>Header</button>
+            <button className="btn btn-sm" onClick={() => setLeftPanel('footer')}>Footer</button>
+            <button className="btn btn-sm" onClick={() => setLeftPanel('settings')}>Settings</button>
+          </div>
+        </div>
+      );
+    }
+
+    const targetName = inspectorMode === 'section'
+      ? 'Section'
+      : selectedSubPart
+        ? `${selectedDef.name} (${selectedSubPart})`
+        : selectedDef.name;
+
+    return (
+      <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
+        <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+          Tell AI how to change this {targetName} ({CREDIT_COSTS.aiRewrite} cr)
+        </div>
+        <div style={{ display: 'flex', gap: '0.35rem' }}>
+          <input
+            className="input"
+            placeholder="Make headline punchier..."
+            value={aiPromptText}
+            onChange={(e) => setAiPromptText(e.target.value)}
+          />
+          <button
+            className="btn btn-sm btn-primary"
+            disabled={balance < CREDIT_COSTS.aiRewrite || !aiPromptText.trim()}
+            onClick={async () => {
+              const promptUsed = aiPromptText;
+              const res = await api.aiAction(story.id, selectedSec.id, 'custom_prompt', { prompt: promptUsed });
+              onBalanceChange(res.balance);
+              setStory(res.story);
+              commitPage(res.story.page, {
+                label: `AI edited ${selectedDef.name}`,
+                detail: promptUsed.slice(0, 70),
+                kind: 'ai',
+                sectionId: selectedSec.id,
+              });
+              setAiPromptText('');
+            }}
+          >
+            Send
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+          {(['rewrite', 'shorten', 'tone'] as const).map((act) => (
+            <button
+              key={act}
+              className="btn btn-sm"
+              disabled={balance < CREDIT_COSTS.aiRewrite}
+              onClick={async () => {
+                const res = await api.aiAction(story.id, selectedSec.id, act);
+                onBalanceChange(res.balance);
+                setStory(res.story);
+                commitPage(res.story.page, {
+                  label: `AI ${act}: ${selectedDef.name}`,
+                  kind: 'ai',
+                  sectionId: selectedSec.id,
+                });
+              }}
+            >
+              {act}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -746,6 +1163,31 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   </div>
                 </div>
               )}
+              {confirmDeleteSecId && (() => {
+                const target = page.sections.find((s) => s.id === confirmDeleteSecId);
+                return (
+                  <div className="err-box" style={{ marginBottom: '0.75rem', display: 'grid', gap: '0.45rem' }}>
+                    <span>Delete <strong>{getWidgetLabel(target)}</strong>?</span>
+                    <div style={{ display: 'flex', gap: '0.35rem' }}>
+                      <button className="btn btn-sm btn-danger" onClick={() => deleteSectionConfirmed(confirmDeleteSecId)}>Confirm Delete</button>
+                      <button className="btn btn-sm" onClick={() => setConfirmDeleteSecId(null)}>Cancel</button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Sidebar primary mode bar: Sections · Customize · Chat */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.25rem', marginBottom: '0.75rem', background: 'var(--surface)', padding: 3, borderRadius: 9, border: '1px solid var(--border)' }}>
+                <button className={`btn btn-sm ${leftPanel === 'sections' ? 'btn-primary' : ''}`} style={{ border: 0, fontSize: '0.74rem' }} onClick={() => setLeftPanel('sections')}>
+                  Sections ({page.sections.length})
+                </button>
+                <button className={`btn btn-sm ${leftPanel === 'inspector' ? 'btn-primary' : ''}`} style={{ border: 0, fontSize: '0.74rem' }} onClick={() => setLeftPanel('inspector')}>
+                  Customize
+                </button>
+                <button className={`btn btn-sm ${leftPanel === 'chat' ? 'btn-primary' : ''}`} style={{ border: 0, fontSize: '0.74rem' }} onClick={() => setLeftPanel('chat')}>
+                  Chat ({chatHistory.length})
+                </button>
+              </div>
 
               {/* PANEL 0: ADD ELEMENT PALETTE (Basic + Widgets, live themed previews, drag-to-place & ? guides) */}
               {leftPanel === 'add' && (() => {
@@ -884,26 +1326,58 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                   {page.sections.map((sec, idx) => {
                     const def = widgets.find((w) => w.type === sec.widget.type);
                     const active = sec.id === selectedSec?.id;
+                    const dropBefore = dropTarget?.idx === idx && dropTarget.position === 'before';
+                    const dropAfter = dropTarget?.idx === idx && dropTarget.position === 'after';
                     return (
                       <div
                         key={sec.id}
-                        onDragOver={(e) => { e.preventDefault(); setDropTargetIdx(idx); }}
-                        onDragLeave={() => setDropTargetIdx(null)}
+                        draggable
+                        onDragStart={(e) => {
+                          setDragSecId(sec.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('application/x-scrollcraft-section', sec.id);
+                        }}
+                        onDragEnd={() => {
+                          setDragSecId(null);
+                          setDropTarget(null);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                          setDropTarget({ idx, position });
+                        }}
+                        onDragLeave={() => setDropTarget(null)}
                         onDrop={(e) => {
                           e.preventDefault();
-                          setDropTargetIdx(null);
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                          setDropTarget(null);
+                          const movedSecId = e.dataTransfer.getData('application/x-scrollcraft-section') || dragSecId;
+                          if (movedSecId) {
+                            reorderSectionByTarget(movedSecId, sec.id, position);
+                            setDragSecId(null);
+                            return;
+                          }
                           const droppedType = e.dataTransfer.getData('application/x-scrollcraft-widget') as WidgetType;
                           const droppedLabel = e.dataTransfer.getData('application/x-scrollcraft-label');
-                          if (droppedType) insertWidgetAt(droppedType, idx, undefined, droppedLabel);
+                          if (droppedType) {
+                            insertWidgetAt(droppedType, position === 'before' ? idx - 1 : idx, undefined, droppedLabel);
+                          }
                         }}
-                        onClick={() => { setSelectedSecId(sec.id); setLeftPanel('inspector'); }}
+                        onClick={() => {
+                          setSelectedSecId(sec.id);
+                          setSelectedSubPart(null);
+                          setLeftPanel('inspector');
+                        }}
                         style={{
                           padding: '0.7rem',
                           borderRadius: 10,
-                          border: `1px solid ${active ? 'var(--border-strong)' : 'var(--border)'}`,
-                          borderBottom: dropTargetIdx === idx ? '3px solid var(--brand-indigo)' : undefined,
-                          background: active ? 'var(--surface-2)' : 'var(--surface)',
-                          cursor: 'pointer',
+                          border: `1px solid ${active ? '#3b82f6' : 'var(--border)'}`,
+                          borderTop: dropBefore ? '3px solid #3b82f6' : undefined,
+                          borderBottom: dropAfter ? '3px solid #3b82f6' : undefined,
+                          background: active ? 'rgba(59, 130, 246, 0.12)' : 'var(--surface)',
+                          cursor: 'grab',
                           opacity: sec.hidden ? 0.5 : 1,
                         }}
                       >
@@ -915,24 +1389,16 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           {String(sec.widget.props.heading || sec.widget.props.sentence || sec.widget.props.productTitle || sec.id)}
                         </div>
                         <div style={{ display: 'flex', gap: '0.25rem', marginTop: '0.5rem', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
-                          <button className="btn btn-sm" onClick={() => { setSelectedSecId(sec.id); setLeftPanel('inspector'); }}>Edit</button>
+                          <button className="btn btn-sm" onClick={() => { setSelectedSecId(sec.id); setSelectedSubPart(null); setLeftPanel('inspector'); }}>Edit</button>
                           <button
                             className="btn btn-sm"
                             disabled={idx === 0}
-                            onClick={() => {
-                              const copy = [...page.sections];
-                              [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                              commitPage({ ...page, sections: copy });
-                            }}
+                            onClick={() => moveSectionById(sec.id, -1)}
                           >&#8593;</button>
                           <button
                             className="btn btn-sm"
                             disabled={idx === page.sections.length - 1}
-                            onClick={() => {
-                              const copy = [...page.sections];
-                              [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
-                              commitPage({ ...page, sections: copy });
-                            }}
+                            onClick={() => moveSectionById(sec.id, 1)}
                           >&#8595;</button>
                           <button
                             className="btn btn-sm"
@@ -940,7 +1406,10 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                               const dupSec: Section = { ...structuredClone(sec), id: `sec-${Date.now().toString(36)}` };
                               const copy = [...page.sections];
                               copy.splice(idx + 1, 0, dupSec);
-                              commitPage({ ...page, sections: copy });
+                              commitPage(
+                                { ...page, sections: copy },
+                                { label: `Duplicated ${def?.name || sec.widget.type}`, kind: 'add', sectionId: dupSec.id },
+                              );
                             }}
                           >Dup</button>
                           <button
@@ -950,7 +1419,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           <button
                             className="btn btn-sm btn-danger"
                             disabled={page.sections.length <= 1}
-                            onClick={() => commitPage({ ...page, sections: page.sections.filter((s) => s.id !== sec.id) })}
+                            onClick={() => setConfirmDeleteSecId(sec.id)}
                           >x</button>
                         </div>
                       </div>
@@ -959,11 +1428,20 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 </div>
               )}
 
-              {/* PANEL 2: CONTEXTUAL SECTION & WIDGET INSPECTOR (inside left sidebar!) */}
+              {/* PANEL 2: CONTEXTUAL SECTION & WIDGET INSPECTOR (Customize) */}
+              {leftPanel === 'inspector' && (!selectedSec || !selectedDef) && (
+                <div style={{ display: 'grid', gap: '0.75rem' }}>
+                  <div className="muted" style={{ fontSize: '0.8rem', background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)' }}>
+                    No element selected. Click any element directly on the canvas to select and customize it.
+                  </div>
+                  {renderAiComposer()}
+                </div>
+              )}
               {leftPanel === 'inspector' && selectedSec && selectedDef && (
                 <div style={{ display: 'grid', gap: '0.85rem' }}>
+                  {renderSelectedToolbar()}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
-                    <button className="btn btn-sm" onClick={() => setLeftPanel('sections')}>&#8592; Sections</button>
+                    <strong style={{ fontSize: '0.8rem' }}>Customize</strong>
                     <div style={{ display: 'inline-flex', background: 'var(--surface)', padding: 2, borderRadius: 8, border: '1px solid var(--border)' }}>
                       <button className={`btn btn-sm ${inspectorMode === 'widget' ? 'btn-primary' : ''}`} style={{ border: 0, fontSize: '0.72rem' }} onClick={() => setInspectorMode('widget')}>Widget</button>
                       <button className={`btn btn-sm ${inspectorMode === 'section' ? 'btn-primary' : ''}`} style={{ border: 0, fontSize: '0.72rem' }} onClick={() => setInspectorMode('section')}>Section</button>
@@ -980,10 +1458,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                             value={selectedSec.layout?.backgroundMode || 'none'}
                             onChange={(e) => {
                               const mode = e.target.value as NonNullable<Section['layout']>['backgroundMode'];
-                              commitPage({
-                                ...page,
-                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundMode: mode } } : s)),
-                              });
+                              commitPage(
+                                {
+                                  ...page,
+                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundMode: mode } } : s)),
+                                },
+                                { label: `Updated ${selectedDef.name} background`, detail: mode, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:bgMode` },
+                              );
                             }}
                           >
                             <option value="none">None (Story background)</option>
@@ -996,10 +1477,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                               type="color"
                               value={selectedSec.layout.backgroundColor || page.design.backgroundColor}
                               onChange={(e) =>
-                                commitPage({
-                                  ...page,
-                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundColor: e.target.value } } : s)),
-                                })
+                                commitPage(
+                                  {
+                                    ...page,
+                                    sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundColor: e.target.value } } : s)),
+                                  },
+                                  { label: `Updated ${selectedDef.name} background color`, detail: e.target.value, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:bgColor` },
+                                )
                               }
                             />
                           )}
@@ -1009,10 +1493,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                                 type="color"
                                 value={selectedSec.layout.gradientFrom || '#0b0b10'}
                                 onChange={(e) =>
-                                  commitPage({
-                                    ...page,
-                                    sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, gradientFrom: e.target.value } } : s)),
-                                  })
+                                  commitPage(
+                                    {
+                                      ...page,
+                                      sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, gradientFrom: e.target.value } } : s)),
+                                    },
+                                    { label: `Updated ${selectedDef.name} gradient start`, detail: e.target.value, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:gradFrom` },
+                                  )
                                 }
                               />
                               <span>&rarr;</span>
@@ -1020,10 +1507,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                                 type="color"
                                 value={selectedSec.layout.gradientTo || page.design.accentColor}
                                 onChange={(e) =>
-                                  commitPage({
-                                    ...page,
-                                    sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, gradientTo: e.target.value } } : s)),
-                                  })
+                                  commitPage(
+                                    {
+                                      ...page,
+                                      sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, gradientTo: e.target.value } } : s)),
+                                    },
+                                    { label: `Updated ${selectedDef.name} gradient end`, detail: e.target.value, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:gradTo` },
+                                  )
                                 }
                               />
                             </div>
@@ -1034,10 +1524,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                               placeholder="https://images.unsplash.com/..."
                               value={selectedSec.layout.backgroundImageUrl || ''}
                               onChange={(e) =>
-                                commitPage({
-                                  ...page,
-                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundImageUrl: e.target.value } } : s)),
-                                })
+                                commitPage(
+                                  {
+                                    ...page,
+                                    sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, backgroundImageUrl: e.target.value } } : s)),
+                                  },
+                                  { label: `Updated ${selectedDef.name} background image`, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:bgImg` },
+                                )
                               }
                             />
                           )}
@@ -1052,10 +1545,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           max={100}
                           value={selectedSec.layout?.heightPercent ?? 0}
                           onChange={(e) =>
-                            commitPage({
-                              ...page,
-                              sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, heightPercent: Number(e.target.value) } } : s)),
-                            })
+                            commitPage(
+                              {
+                                ...page,
+                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, heightPercent: Number(e.target.value) } } : s)),
+                              },
+                              { label: `Adjusted ${selectedDef.name} height`, detail: `${e.target.value}%`, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:height` },
+                            )
                           }
                           style={{ width: '100%', marginTop: '0.5rem' }}
                         />
@@ -1068,10 +1564,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                             className="select"
                             value={selectedSec.layout?.verticalAlign || 'middle'}
                             onChange={(e) =>
-                              commitPage({
-                                ...page,
-                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, verticalAlign: e.target.value as 'top' | 'middle' | 'bottom' } } : s)),
-                              })
+                              commitPage(
+                                {
+                                  ...page,
+                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, verticalAlign: e.target.value as 'top' | 'middle' | 'bottom' } } : s)),
+                                },
+                                { label: `Updated ${selectedDef.name} vertical align`, detail: e.target.value, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:vAlign` },
+                              )
                             }
                           >
                             <option value="top">Top</option>
@@ -1082,10 +1581,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                             className="select"
                             value={selectedSec.layout?.horizontalAlign || 'center'}
                             onChange={(e) =>
-                              commitPage({
-                                ...page,
-                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, horizontalAlign: e.target.value as 'left' | 'center' | 'right' } } : s)),
-                              })
+                              commitPage(
+                                {
+                                  ...page,
+                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, horizontalAlign: e.target.value as 'left' | 'center' | 'right' } } : s)),
+                                },
+                                { label: `Updated ${selectedDef.name} horizontal align`, detail: e.target.value, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:hAlign` },
+                              )
                             }
                           >
                             <option value="left">Left</option>
@@ -1102,10 +1604,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           style={{ marginTop: '0.5rem' }}
                           value={selectedSec.layout?.scrollTransition || 'default'}
                           onChange={(e) =>
-                            commitPage({
-                              ...page,
-                              sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, scrollTransition: e.target.value as NonNullable<Section['layout']>['scrollTransition'] } } : s)),
-                            })
+                            commitPage(
+                              {
+                                ...page,
+                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, scrollTransition: e.target.value as NonNullable<Section['layout']>['scrollTransition'] } } : s)),
+                              },
+                              { label: `Updated ${selectedDef.name} transition`, detail: e.target.value, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:transition` },
+                            )
                           }
                         >
                           <option value="default">Default</option>
@@ -1128,10 +1633,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                             max={120}
                             value={selectedSec.layout?.paddingV ?? 48}
                             onChange={(e) =>
-                              commitPage({
-                                ...page,
-                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, paddingV: Number(e.target.value) } } : s)),
-                              })
+                              commitPage(
+                                {
+                                  ...page,
+                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, paddingV: Number(e.target.value) } } : s)),
+                                },
+                                { label: `Adjusted ${selectedDef.name} vertical padding`, detail: `${e.target.value}px`, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:paddingV` },
+                              )
                             }
                           />
                           <label className="label" style={{ margin: 0 }}>Horizontal padding ({selectedSec.layout?.paddingH ?? 24}px)</label>
@@ -1141,10 +1649,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                             max={120}
                             value={selectedSec.layout?.paddingH ?? 24}
                             onChange={(e) =>
-                              commitPage({
-                                ...page,
-                                sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, paddingH: Number(e.target.value) } } : s)),
-                              })
+                              commitPage(
+                                {
+                                  ...page,
+                                  sections: page.sections.map((s) => (s.id === selectedSec.id ? { ...s, layout: { ...s.layout, paddingH: Number(e.target.value) } } : s)),
+                                },
+                                { label: `Adjusted ${selectedDef.name} horizontal padding`, detail: `${e.target.value}px`, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:layout:paddingH` },
+                              )
                             }
                           />
                         </div>
@@ -1164,7 +1675,10 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                               const nextSecs = page.sections.map((s) =>
                                 s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, accentColor: e.target.value } } } : s,
                               );
-                              commitPage({ ...page, sections: nextSecs });
+                              commitPage(
+                                { ...page, sections: nextSecs },
+                                { label: `Updated ${selectedDef.name} accent color`, detail: e.target.value, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:theme:accent` },
+                              );
                             }}
                           />
                           <label className="label" style={{ margin: 0 }}>Bg</label>
@@ -1175,14 +1689,20 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                               const nextSecs = page.sections.map((s) =>
                                 s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: { ...s.widget.theme, backgroundColor: e.target.value } } } : s,
                               );
-                              commitPage({ ...page, sections: nextSecs });
+                              commitPage(
+                                { ...page, sections: nextSecs },
+                                { label: `Updated ${selectedDef.name} color`, detail: e.target.value, kind: 'style', sectionId: selectedSec.id, controlKey: `sec:${selectedSec.id}:theme:bg` },
+                              );
                             }}
                           />
                           <button
                             className="btn btn-sm"
                             onClick={() => {
                               const nextSecs = page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, theme: undefined } } : s));
-                              commitPage({ ...page, sections: nextSecs });
+                              commitPage(
+                                { ...page, sections: nextSecs },
+                                { label: `Reset ${selectedDef.name} colors`, kind: 'style', sectionId: selectedSec.id },
+                              );
                             }}
                           >Reset</button>
                         </div>
@@ -1212,7 +1732,10 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                                 const nextSecs = page.sections.map((s) =>
                                   s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: { ...s.widget.props, data: nextData } } } : s,
                                 );
-                                commitPage({ ...page, sections: nextSecs });
+                                commitPage(
+                                  { ...page, sections: nextSecs },
+                                  { label: `Imported spreadsheet rows (${rows.length})`, kind: 'edit', sectionId: selectedSec.id },
+                                );
                                 setSpreadsheetPaste('');
                               }}
                             >
@@ -1225,60 +1748,62 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                       <SchemaForm
                         schema={selectedDef.schema}
                         propsValue={selectedSec.widget.props}
-                        onChange={(nextProps) => {
+                        onChange={(nextProps, fieldKey, fieldTitle) => {
                           const nextSecs = page.sections.map((s) =>
                             s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: nextProps } } : s,
                           );
-                          commitPage({ ...page, sections: nextSecs });
+                          commitPage(
+                            { ...page, sections: nextSecs },
+                            {
+                              label: `Updated ${selectedDef.name}`,
+                              detail: fieldTitle || fieldKey,
+                              kind: 'edit',
+                              sectionId: selectedSec.id,
+                              controlKey: fieldKey ? `sec:${selectedSec.id}:prop:${fieldKey}` : undefined,
+                            },
+                          );
                         }}
                       />
                     </>
                   )}
 
-                  {/* Bottom AI Prompt inside Inspector */}
-                  <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 10, border: '1px solid var(--border)', display: 'grid', gap: '0.5rem' }}>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-                      Tell AI how to change this {inspectorMode === 'section' ? 'Section' : selectedDef.name} (4 cr)
+                  {chatHistory.length > 0 && (
+                    <div style={{ display: 'grid', gap: '0.35rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span className="muted" style={{ fontSize: '0.7rem', textTransform: 'uppercase', fontWeight: 700 }}>Latest in chat</span>
+                        <button className="btn btn-sm" style={{ padding: '0.1rem 0.45rem', fontSize: '0.7rem' }} onClick={() => setLeftPanel('chat')}>View all ({chatHistory.length})</button>
+                      </div>
+                      {renderHistoryRow(chatHistory[chatHistory.length - 1], true)}
                     </div>
-                    <div style={{ display: 'flex', gap: '0.35rem' }}>
-                      <input
-                        className="input"
-                        placeholder="Make headline punchier..."
-                        value={aiPromptText}
-                        onChange={(e) => setAiPromptText(e.target.value)}
-                      />
-                      <button
-                        className="btn btn-sm btn-primary"
-                        disabled={balance < CREDIT_COSTS.aiRewrite || !aiPromptText.trim()}
-                        onClick={async () => {
-                          const res = await api.aiAction(story.id, selectedSec.id, 'custom_prompt', { prompt: aiPromptText });
-                          onBalanceChange(res.balance);
-                          setStory(res.story);
-                          commitPage(res.story.page);
-                          setAiPromptText('');
-                        }}
-                      >
-                        Send
-                      </button>
-                    </div>
-                    <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
-                      {(['rewrite', 'shorten', 'tone'] as const).map((act) => (
-                        <button
-                          key={act}
-                          className="btn btn-sm"
-                          disabled={balance < CREDIT_COSTS.aiRewrite}
-                          onClick={async () => {
-                            const res = await api.aiAction(story.id, selectedSec.id, act);
-                            onBalanceChange(res.balance);
-                            setStory(res.story);
-                            commitPage(res.story.page);
-                          }}
-                        >
-                          {act}
-                        </button>
-                      ))}
-                    </div>
+                  )}
+
+                  {renderAiComposer()}
+                </div>
+              )}
+
+              {/* PANEL 2B: CHAT & CHANGE HISTORY FEED */}
+              {leftPanel === 'chat' && (
+                <div style={{ display: 'grid', gap: '0.75rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ fontSize: '0.86rem' }}>Chat &amp; History ({chatHistory.length})</strong>
+                    {selectedSec && (
+                      <button className="btn btn-sm" onClick={() => setLeftPanel('inspector')}>Customize</button>
+                    )}
                   </div>
+                  <div className="muted" style={{ fontSize: '0.72rem' }}>
+                    Changes autosave as you edit. The latest change has a &#8942; menu to undo; repeated tweaks to the same control collapse automatically.
+                  </div>
+                  {chatHistory.length === 0 ? (
+                    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '0.75rem', fontSize: '0.78rem' }} className="muted">
+                      No changes yet in this session. Select any element on the canvas to edit, drag to reorder, delete, or ask AI.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gap: '0.45rem' }}>
+                      {chatHistory.map((entry, idx) => renderHistoryRow(entry, idx === chatHistory.length - 1))}
+                    </div>
+                  )}
+                  {renderSelectedToolbar()}
+                  {renderAiComposer()}
                 </div>
               )}
 
@@ -1300,8 +1825,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                       ] as const).map(([lbl, key]) => (
                         <div key={key} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                           <label className="label" style={{ margin: 0, width: 78 }}>{lbl}</label>
-                          <input type="color" value={page.design[key]} onChange={(e) => commitPage({ ...page, design: { ...page.design, [key]: e.target.value } })} />
-                          <input className="input" style={{ padding: '0.3rem 0.5rem' }} value={page.design[key]} onChange={(e) => commitPage({ ...page, design: { ...page.design, [key]: e.target.value } })} />
+                          <input type="color" value={page.design[key]} onChange={(e) => commitPage({ ...page, design: { ...page.design, [key]: e.target.value } }, { label: `Updated story ${lbl.toLowerCase()} color`, detail: e.target.value, kind: 'style', controlKey: `story:design:${key}` })} />
+                          <input className="input" style={{ padding: '0.3rem 0.5rem' }} value={page.design[key]} onChange={(e) => commitPage({ ...page, design: { ...page.design, [key]: e.target.value } }, { label: `Updated story ${lbl.toLowerCase()} color`, detail: e.target.value, kind: 'style', controlKey: `story:design:${key}` })} />
                         </div>
                       ))}
                     </div>
@@ -1312,13 +1837,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                     <div style={{ display: 'grid', gap: '0.55rem', marginTop: '0.55rem' }}>
                       <div>
                         <label className="label">Heading</label>
-                        <select className="select" value={page.design.headingFont} onChange={(e) => commitPage({ ...page, design: { ...page.design, headingFont: e.target.value } })}>
+                        <select className="select" value={page.design.headingFont} onChange={(e) => commitPage({ ...page, design: { ...page.design, headingFont: e.target.value } }, { label: 'Updated heading font', detail: e.target.value, kind: 'style', controlKey: 'story:design:headingFont' })}>
                           {SUPPORTED_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
                         </select>
                       </div>
                       <div>
                         <label className="label">Body</label>
-                        <select className="select" value={page.design.bodyFont} onChange={(e) => commitPage({ ...page, design: { ...page.design, bodyFont: e.target.value } })}>
+                        <select className="select" value={page.design.bodyFont} onChange={(e) => commitPage({ ...page, design: { ...page.design, bodyFont: e.target.value } }, { label: 'Updated body font', detail: e.target.value, kind: 'style', controlKey: 'story:design:bodyFont' })}>
                           {SUPPORTED_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
                         </select>
                       </div>
@@ -1328,7 +1853,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           className="input"
                           placeholder="e.g. DM Sans"
                           value={page.styles?.customHeadingFont || ''}
-                          onChange={(e) => commitPage({ ...page, styles: { ...page.styles, customHeadingFont: e.target.value } })}
+                          onChange={(e) => commitPage({ ...page, styles: { ...page.styles, customHeadingFont: e.target.value } }, { label: 'Updated custom heading font', kind: 'style', controlKey: 'story:styles:customHeadingFont' })}
                         />
                       </div>
                       <div>
@@ -1337,7 +1862,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                           className="input"
                           placeholder="e.g. DM Sans"
                           value={page.styles?.customBodyFont || ''}
-                          onChange={(e) => commitPage({ ...page, styles: { ...page.styles, customBodyFont: e.target.value } })}
+                          onChange={(e) => commitPage({ ...page, styles: { ...page.styles, customBodyFont: e.target.value } }, { label: 'Updated custom body font', kind: 'style', controlKey: 'story:styles:customBodyFont' })}
                         />
                       </div>
                     </div>
@@ -1348,15 +1873,15 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                     <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
                       <div>
                         <label className="label">Padding</label>
-                        <input className="input" placeholder="20px" value={page.styles?.defaultPadding || '20px'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, defaultPadding: e.target.value } })} />
+                        <input className="input" placeholder="20px" value={page.styles?.defaultPadding || '20px'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, defaultPadding: e.target.value } }, { label: 'Updated default padding', kind: 'style', controlKey: 'story:styles:defaultPadding' })} />
                       </div>
                       <div>
                         <label className="label">Margin</label>
-                        <input className="input" placeholder="0" value={page.styles?.defaultMargin || '0'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, defaultMargin: e.target.value } })} />
+                        <input className="input" placeholder="0" value={page.styles?.defaultMargin || '0'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, defaultMargin: e.target.value } }, { label: 'Updated default margin', kind: 'style', controlKey: 'story:styles:defaultMargin' })} />
                       </div>
                       <div>
                         <label className="label">Content width</label>
-                        <input className="input" placeholder="100%" value={page.styles?.contentWidth || '100%'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, contentWidth: e.target.value } })} />
+                        <input className="input" placeholder="100%" value={page.styles?.contentWidth || '100%'} onChange={(e) => commitPage({ ...page, styles: { ...page.styles, contentWidth: e.target.value } }, { label: 'Updated content width', kind: 'style', controlKey: 'story:styles:contentWidth' })} />
                       </div>
                     </div>
                   </details>
@@ -1378,7 +1903,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                         <input
                           type="checkbox"
                           checked={page.header?.show ?? Boolean(page.headerLogoUrl || page.ctaLabel)}
-                          onChange={(e) => commitPage({ ...page, header: { ...page.header, show: e.target.checked } })}
+                          onChange={(e) => commitPage({ ...page, header: { ...page.header, show: e.target.checked } }, { label: `${e.target.checked ? 'Shown' : 'Hidden'} story header`, kind: 'style' })}
                         />
                         Show header
                       </label>
@@ -1387,7 +1912,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                         <select
                           className="select"
                           value={page.header?.style || 'classic'}
-                          onChange={(e) => commitPage({ ...page, header: { ...page.header, style: e.target.value as 'classic' | 'glass' } })}
+                          onChange={(e) => commitPage({ ...page, header: { ...page.header, style: e.target.value as 'classic' | 'glass' } }, { label: 'Updated header style', detail: e.target.value, kind: 'style', controlKey: 'story:header:style' })}
                         >
                           <option value="classic">Classic (traditional bar)</option>
                           <option value="glass">Glass (floating over hero)</option>
@@ -1397,25 +1922,25 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                         <input
                           type="checkbox"
                           checked={Boolean(page.header?.sticky)}
-                          onChange={(e) => commitPage({ ...page, header: { ...page.header, sticky: e.target.checked } })}
+                          onChange={(e) => commitPage({ ...page, header: { ...page.header, sticky: e.target.checked } }, { label: 'Toggled sticky header', kind: 'style' })}
                         />
                         Sticky (stays at top while scrolling)
                       </label>
                       <div>
                         <label className="label">Logo text</label>
-                        <input className="input" value={page.header?.logoText ?? page.title} onChange={(e) => commitPage({ ...page, header: { ...page.header, logoText: e.target.value } })} />
+                        <input className="input" value={page.header?.logoText ?? page.title} onChange={(e) => commitPage({ ...page, header: { ...page.header, logoText: e.target.value } }, { label: 'Updated header logo text', kind: 'edit', controlKey: 'story:header:logoText' })} />
                       </div>
                       <div>
                         <label className="label">Logo image URL (optional)</label>
-                        <input className="input" value={page.headerLogoUrl || ''} onChange={(e) => commitPage({ ...page, headerLogoUrl: e.target.value || undefined })} placeholder="https://..." />
+                        <input className="input" value={page.headerLogoUrl || ''} onChange={(e) => commitPage({ ...page, headerLogoUrl: e.target.value || undefined }, { label: 'Updated header logo URL', kind: 'style', controlKey: 'story:header:logoUrl' })} placeholder="https://..." />
                       </div>
                       <div>
                         <label className="label">CTA Button Label</label>
-                        <input className="input" value={page.ctaLabel || ''} onChange={(e) => commitPage({ ...page, ctaLabel: e.target.value || undefined })} placeholder="Get started" />
+                        <input className="input" value={page.ctaLabel || ''} onChange={(e) => commitPage({ ...page, ctaLabel: e.target.value || undefined }, { label: 'Updated header CTA label', kind: 'edit', controlKey: 'story:header:ctaLabel' })} placeholder="Get started" />
                       </div>
                       <div>
                         <label className="label">CTA URL</label>
-                        <input className="input" value={page.ctaUrl || ''} onChange={(e) => commitPage({ ...page, ctaUrl: e.target.value || undefined })} placeholder="https://..." />
+                        <input className="input" value={page.ctaUrl || ''} onChange={(e) => commitPage({ ...page, ctaUrl: e.target.value || undefined }, { label: 'Updated header CTA URL', kind: 'edit', controlKey: 'story:header:ctaUrl' })} placeholder="https://..." />
                       </div>
                     </div>
                   </details>
@@ -1427,13 +1952,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                         <input
                           type="checkbox"
                           checked={page.footer?.show ?? true}
-                          onChange={(e) => commitPage({ ...page, footer: { ...page.footer, show: e.target.checked } })}
+                          onChange={(e) => commitPage({ ...page, footer: { ...page.footer, show: e.target.checked } }, { label: `${e.target.checked ? 'Shown' : 'Hidden'} story footer`, kind: 'style' })}
                         />
                         Show footer
                       </label>
                       <div>
                         <label className="label">Footer Text</label>
-                        <input className="input" value={page.footer?.text ?? page.footerText ?? ''} onChange={(e) => commitPage({ ...page, footerText: e.target.value || undefined, footer: { ...page.footer, text: e.target.value } })} placeholder="© 2026 Editorial Team" />
+                        <input className="input" value={page.footer?.text ?? page.footerText ?? ''} onChange={(e) => commitPage({ ...page, footerText: e.target.value || undefined, footer: { ...page.footer, text: e.target.value } }, { label: 'Updated footer text', kind: 'edit', controlKey: 'story:footer:text' })} placeholder="© 2026 Editorial Team" />
                       </div>
                     </div>
                   </details>
@@ -1578,7 +2103,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                                 else if ('imageUrl' in p) p.imageUrl = m.url;
                                 else if ('backgroundUrl' in p) p.backgroundUrl = m.url;
                                 const nextSecs = page.sections.map((s) => (s.id === selectedSec.id ? { ...s, widget: { ...s.widget, props: p } } : s));
-                                commitPage({ ...page, sections: nextSecs });
+                                commitPage({ ...page, sections: nextSecs }, { label: `Applied media to ${getWidgetLabel(selectedSec)}`, detail: m.label, kind: 'style', sectionId: selectedSec.id });
                               }}
                             >
                               Apply
@@ -1604,7 +2129,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                       {story.versionHistory.map((chk) => (
                         <div key={chk.id} style={{ fontSize: '0.76rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span>{chk.label}</span>
-                          <button className="btn btn-sm" onClick={() => commitPage(chk.page)}>Restore</button>
+                          <button className="btn btn-sm" onClick={() => commitPage(chk.page, { label: `Restored "${chk.label}"`, kind: 'edit' })}>Restore</button>
                         </div>
                       ))}
                     </div>
@@ -1646,7 +2171,14 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             if (droppedType) insertWidgetAt(droppedType, null, undefined, droppedLabel);
           }}
         >
-          <div className="editor-viewport">
+          <div
+            className="editor-viewport"
+            onClick={(e) => {
+              if (editorMode === 'edit' && e.target === e.currentTarget) {
+                clearSelection();
+              }
+            }}
+          >
             <div
               style={
                 mobileView
@@ -1666,6 +2198,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
               }
             >
               <iframe
+                ref={iframeRef}
                 title="Story Canvas"
                 srcDoc={previewHtml}
                 style={{
@@ -1710,7 +2243,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                       const next = [...page.sections];
                       if (insertAfterIndex !== null) next.splice(insertAfterIndex + 1, 0, newSec);
                       else next.push(newSec);
-                      commitPage({ ...page, sections: next });
+                      commitPage({ ...page, sections: next }, { label: `Added ${w.name}`, kind: 'add', sectionId: newSec.id });
                       setSelectedSecId(newSec.id);
                       setLeftPanel('inspector');
                       setShowAddModal(false);

@@ -205,20 +205,232 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
 
   const canonical = page.settings?.canonicalUrl || opts.canonicalUrl;
 
+  const hasSelection = Boolean(opts.editorSelectedSectionId);
+  const selectedIdJson = JSON.stringify(opts.editorSelectedSectionId || '').replace(/</g, '\\u003c');
   const editorOverlayHtml = opts.editorSelectedSectionId !== undefined
     ? `<style>
-        [data-sc-widget] { cursor: pointer; transition: outline-color 120ms ease; }
-        [data-sc-widget]:hover { outline: 2px dashed rgba(99, 102, 241, 0.65); outline-offset: -2px; }
-        [data-sc-widget="${escapeAttr(opts.editorSelectedSectionId)}"] { outline: 2px solid #6366f1 !important; outline-offset: -2px; }
+        [data-sc-widget] { position: relative; cursor: pointer; transition: outline-color 120ms ease; user-select: none; }
+        [data-sc-widget] img, [data-sc-widget] a { -webkit-user-drag: none; }
+        [data-sc-widget]:hover { outline: 2px dashed rgba(59, 130, 246, 0.72); outline-offset: -2px; }
+        ${hasSelection ? `[data-sc-widget="${escapeAttr(opts.editorSelectedSectionId!)}"] { outline: 2px solid #3b82f6 !important; outline-offset: -2px; }` : ''}
+        .sc-subpart-active { outline: 2px dashed #60a5fa !important; outline-offset: 2px; border-radius: 4px; }
+        #sc-drop-line {
+          position: fixed;
+          left: 12px;
+          right: 12px;
+          height: 3px;
+          background: #3b82f6;
+          border-radius: 99px;
+          pointer-events: none;
+          z-index: 99998;
+          display: none;
+          box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28);
+        }
+        #sc-drop-line::before, #sc-drop-line::after {
+          content: "";
+          position: absolute;
+          top: -3px;
+          width: 9px;
+          height: 9px;
+          border-radius: 50%;
+          background: #3b82f6;
+        }
+        #sc-drop-line::before { left: -2px; }
+        #sc-drop-line::after { right: -2px; }
+        #sc-el-toolbar {
+          position: fixed;
+          z-index: 99999;
+          display: none;
+          align-items: center;
+          gap: 4px;
+          padding: 4px 7px;
+          border-radius: 9px;
+          background: rgba(9, 13, 24, 0.94);
+          border: 1px solid #3b82f6;
+          color: #f8fafc;
+          font: 600 11px/1.2 Inter, system-ui, -apple-system, sans-serif;
+          box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+          backdrop-filter: blur(8px);
+          pointer-events: auto;
+        }
+        #sc-el-toolbar button {
+          background: rgba(255, 255, 255, 0.08);
+          color: #f8fafc;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          border-radius: 6px;
+          padding: 3px 6px;
+          font: inherit;
+          cursor: pointer;
+        }
+        #sc-el-toolbar button:hover { background: rgba(59, 130, 246, 0.28); border-color: #60a5fa; }
+        #sc-el-toolbar button[data-act="delete"]:hover { background: rgba(239, 68, 68, 0.28); border-color: #ef4444; }
       </style>
+      <div id="sc-drop-line" aria-hidden="true"></div>
+      <div id="sc-el-toolbar" role="toolbar" aria-label="Selected element toolbar">
+        <span id="sc-el-label" style="padding:0 4px;color:#93c5fd;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Section</span>
+        <span style="opacity:0.45;cursor:grab" title="Drag element up or down">&#8942;&#8942;</span>
+        <button type="button" data-act="up" title="Move element up">&#8593;</button>
+        <button type="button" data-act="down" title="Move element down">&#8595;</button>
+        <button type="button" data-act="delete" title="Delete element">Delete</button>
+        <button type="button" data-act="clear" title="Clear selection (Esc)">Clear</button>
+      </div>
       <script>
-        document.addEventListener('click', function(ev) {
-          var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
-          if (!sec) return;
-          var a = ev.target.closest('a');
-          if (a) ev.preventDefault();
-          window.parent.postMessage({ type: 'sc:select-section', sectionId: sec.getAttribute('data-sc-widget') }, '*');
-        }, true);
+        (function() {
+          var selId = ${selectedIdJson};
+          var activeSubLabel = '';
+          var toolbar = document.getElementById('sc-el-toolbar');
+          var labelEl = document.getElementById('sc-el-label');
+          var dropLine = document.getElementById('sc-drop-line');
+          var dragSrcId = '';
+          var dropTarget = null;
+
+          function findSectionById(id) {
+            if (!id) return null;
+            var list = document.querySelectorAll('[data-sc-widget]');
+            for (var i = 0; i < list.length; i++) {
+              if (list[i].getAttribute('data-sc-widget') === id) return list[i];
+            }
+            return null;
+          }
+
+          function clearSubPartHighlight() {
+            activeSubLabel = '';
+            var prev = document.querySelectorAll('.sc-subpart-active');
+            for (var i = 0; i < prev.length; i++) prev[i].classList.remove('sc-subpart-active');
+          }
+
+          function positionToolbar(subLabelOverride) {
+            if (typeof subLabelOverride === 'string') activeSubLabel = subLabelOverride;
+            if (!toolbar) return;
+            if (!selId) { toolbar.style.display = 'none'; return; }
+            var sec = findSectionById(selId);
+            if (!sec) { toolbar.style.display = 'none'; return; }
+            var rect = sec.getBoundingClientRect();
+            if (rect.bottom < 0 || rect.top > window.innerHeight) { toolbar.style.display = 'none'; return; }
+            var typeLabel = (sec.getAttribute('data-sc-widget-type') || 'Section').replace(/-/g, ' ');
+            if (labelEl) labelEl.textContent = activeSubLabel ? typeLabel + ' › ' + activeSubLabel : typeLabel;
+            toolbar.style.display = 'flex';
+            var top = Math.max(8, Math.min(window.innerHeight - 38, rect.top + 8));
+            toolbar.style.top = top + 'px';
+            toolbar.style.right = '12px';
+          }
+
+          var allSecs = document.querySelectorAll('[data-sc-widget]');
+          for (var i = 0; i < allSecs.length; i++) {
+            allSecs[i].setAttribute('draggable', 'true');
+            var childLinksAndImgs = allSecs[i].querySelectorAll('img, a');
+            for (var j = 0; j < childLinksAndImgs.length; j++) {
+              childLinksAndImgs[j].setAttribute('draggable', 'false');
+            }
+          }
+
+          document.addEventListener('dragstart', function(ev) {
+            var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
+            if (!sec) return;
+            dragSrcId = sec.getAttribute('data-sc-widget') || '';
+            if (ev.dataTransfer) {
+              ev.dataTransfer.effectAllowed = 'move';
+              ev.dataTransfer.setData('text/plain', dragSrcId);
+            }
+          });
+
+          document.addEventListener('dragover', function(ev) {
+            if (!dragSrcId) return;
+            ev.preventDefault();
+            var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
+            if (!sec) return;
+            var targetId = sec.getAttribute('data-sc-widget') || '';
+            var rect = sec.getBoundingClientRect();
+            var before = ev.clientY < rect.top + rect.height / 2;
+            dropTarget = { id: targetId, position: before ? 'before' : 'after' };
+            if (dropLine) {
+              var y = (before ? rect.top : rect.bottom) - 1.5;
+              dropLine.style.top = Math.max(4, Math.min(window.innerHeight - 6, y)) + 'px';
+              dropLine.style.display = 'block';
+            }
+          });
+
+          document.addEventListener('dragend', function() {
+            dragSrcId = '';
+            dropTarget = null;
+            if (dropLine) dropLine.style.display = 'none';
+          });
+
+          document.addEventListener('drop', function(ev) {
+            if (!dragSrcId) return;
+            ev.preventDefault();
+            if (dropLine) dropLine.style.display = 'none';
+            if (dropTarget && dragSrcId !== dropTarget.id) {
+              window.parent.postMessage({
+                type: 'sc:reorder-section',
+                fromSectionId: dragSrcId,
+                targetSectionId: dropTarget.id,
+                position: dropTarget.position
+              }, '*');
+            }
+            dragSrcId = '';
+            dropTarget = null;
+          });
+
+          document.addEventListener('click', function(ev) {
+            var tbBtn = ev.target && ev.target.closest ? ev.target.closest('#sc-el-toolbar button[data-act]') : null;
+            if (tbBtn) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              var act = tbBtn.getAttribute('data-act');
+              if (act === 'up' && selId) window.parent.postMessage({ type: 'sc:move-section', sectionId: selId, direction: -1 }, '*');
+              else if (act === 'down' && selId) window.parent.postMessage({ type: 'sc:move-section', sectionId: selId, direction: 1 }, '*');
+              else if (act === 'delete' && selId) window.parent.postMessage({ type: 'sc:request-delete-section', sectionId: selId }, '*');
+              else if (act === 'clear') window.parent.postMessage({ type: 'sc:clear-selection' }, '*');
+              return;
+            }
+            if (ev.target && ev.target.closest && ev.target.closest('#sc-el-toolbar')) return;
+            var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
+            if (!sec) {
+              clearSubPartHighlight();
+              selId = '';
+              positionToolbar('');
+              window.parent.postMessage({ type: 'sc:clear-selection' }, '*');
+              return;
+            }
+            var a = ev.target.closest('a');
+            if (a) ev.preventDefault();
+            var secId = sec.getAttribute('data-sc-widget') || '';
+            var subPartLabel = '';
+            if (secId === selId && ev.target.closest) {
+              var sub = ev.target.closest('h1, h2, h3, h4, p, blockquote, img, figure, a, button, li, figcaption');
+              if (sub && sub !== sec) {
+                clearSubPartHighlight();
+                sub.classList.add('sc-subpart-active');
+                var tag = sub.tagName.toLowerCase();
+                subPartLabel = tag === 'img' || tag === 'figure' ? 'Image' : tag === 'a' || tag === 'button' ? 'Button' : tag.startsWith('h') ? 'Heading' : tag === 'p' ? 'Text' : 'Inner piece';
+              } else {
+                clearSubPartHighlight();
+              }
+            } else {
+              clearSubPartHighlight();
+            }
+            selId = secId;
+            positionToolbar(subPartLabel);
+            window.parent.postMessage({ type: 'sc:select-section', sectionId: secId, subPartLabel: subPartLabel || null }, '*');
+          }, true);
+
+          window.addEventListener('message', function(ev) {
+            if (!ev.data || typeof ev.data !== 'object') return;
+            if (ev.data.type === 'sc:clear-subpart') {
+              clearSubPartHighlight();
+              positionToolbar('');
+            } else if (ev.data.type === 'sc:set-selection') {
+              clearSubPartHighlight();
+              selId = ev.data.sectionId || '';
+              positionToolbar('');
+            }
+          });
+
+          window.addEventListener('scroll', function() { positionToolbar(); }, { passive: true });
+          window.addEventListener('resize', function() { positionToolbar(); });
+          positionToolbar();
+        })();
       </script>`
     : '';
 

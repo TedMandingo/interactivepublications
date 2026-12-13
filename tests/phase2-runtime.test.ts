@@ -7,6 +7,14 @@ import { DEFAULT_DESIGN_TOKENS, LIGHT_DESIGN_TOKENS } from '../src/core/theme.ts
 import { buildDeterministicInlineImageUri } from '../src/core/render/assets.ts';
 import { SHARED_RUNTIME_JS } from '../src/core/render/runtime.ts';
 import { CHART_MARK_SPEC_TABLE } from '../src/core/render/charts.ts';
+import {
+  applyCommittedChange,
+  COALESCE_WINDOW_MS,
+  reorderSectionsRelative,
+  stepRedoChange,
+  stepUndoChange,
+} from '../src/core/editor-history.ts';
+import type { Page } from '../src/core/types.ts';
 
 describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
   it('renders every single widget deterministically (byte-identical across calls)', () => {
@@ -115,5 +123,85 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
     const elapsedMs = performance.now() - start;
     assert.ok(elapsedMs < 16.6, `Coalesced 60fps loop took ${elapsedMs.toFixed(2)}ms (>16.6ms frame budget)`);
     assert.equal(rafCalls, 1000);
+  });
+
+  it('injects blue outline, floating toolbar, drop-line drag, and empty-click deselection in edit mode only', () => {
+    const page: Page = {
+      title: 'Editor Overlay Check',
+      design: DEFAULT_DESIGN_TOKENS,
+      sections: [
+        { id: 'sec-a', origin: 'manual', widget: { type: 'focus-text', props: { sentence: 'First section' } } },
+        { id: 'sec-b', origin: 'manual', widget: { type: 'book-page', props: WIDGET_DEFINITIONS.find((w) => w.type === 'book-page')!.defaultProps } },
+      ],
+    };
+
+    const editHtml = renderStory(page, { editorSelectedSectionId: 'sec-a' });
+    assert.ok(editHtml.includes('outline: 2px solid #3b82f6'));
+    assert.ok(editHtml.includes('id="sc-el-toolbar"'));
+    assert.ok(editHtml.includes('id="sc-drop-line"'));
+    assert.ok(editHtml.includes('sc:clear-selection'));
+    assert.ok(editHtml.includes('sc:reorder-section'));
+    assert.ok(editHtml.includes('sc:clear-subpart'));
+
+    const unselectedEditHtml = renderStory(page, { editorSelectedSectionId: '' });
+    assert.ok(unselectedEditHtml.includes('id="sc-el-toolbar"'));
+    assert.equal(unselectedEditHtml.includes('outline: 2px solid #3b82f6 !important'), false);
+  });
+
+  it('collapses repeated control tweaks into one undo step and reorders sections safely', () => {
+    const basePage: Page = {
+      title: 'History Test',
+      design: DEFAULT_DESIGN_TOKENS,
+      sections: [
+        { id: 's1', origin: 'manual', widget: { type: 'focus-text', props: { sentence: 'One' } } },
+        { id: 's2', origin: 'manual', widget: { type: 'book-page', props: WIDGET_DEFINITIONS.find((w) => w.type === 'book-page')!.defaultProps } },
+      ],
+    };
+
+    const t0 = 1_700_000_000_000;
+    const nudge1Page: Page = { ...basePage, design: { ...basePage.design, accentColor: '#3b82f6' } };
+    const nudge2Page: Page = { ...basePage, design: { ...basePage.design, accentColor: '#2563eb' } };
+
+    const s1 = applyCommittedChange(
+      { currentPage: basePage, undoStack: [], redoStack: [], chatHistory: [], redoHistory: [] },
+      nudge1Page,
+      { label: 'Updated story accent color', detail: '#3b82f6', kind: 'style', controlKey: 'story:design:accentColor' },
+      t0,
+    );
+    assert.equal(s1.coalesced, false);
+    assert.equal(s1.undoStack.length, 1);
+
+    const s2 = applyCommittedChange(
+      { currentPage: s1.page, undoStack: s1.undoStack, redoStack: s1.redoStack, chatHistory: s1.chatHistory, redoHistory: s1.redoHistory },
+      nudge2Page,
+      { label: 'Updated story accent color', detail: '#2563eb', kind: 'style', controlKey: 'story:design:accentColor' },
+      t0 + 400,
+    );
+    assert.equal(s2.coalesced, true);
+    assert.equal(s2.undoStack.length, 1);
+    assert.equal(s2.chatHistory.length, 1);
+    assert.equal(s2.chatHistory[0].tweakCount, 2);
+
+    // Different control after window creates a distinct undo step
+    const s3 = applyCommittedChange(
+      { currentPage: s2.page, undoStack: s2.undoStack, redoStack: s2.redoStack, chatHistory: s2.chatHistory, redoHistory: s2.redoHistory },
+      { ...s2.page, title: 'Renamed' },
+      { label: 'Renamed story', kind: 'edit', controlKey: 'story:title' },
+      t0 + COALESCE_WINDOW_MS + 100,
+    );
+    assert.equal(s3.coalesced, false);
+    assert.equal(s3.undoStack.length, 2);
+
+    const u1 = stepUndoChange({ currentPage: s3.page, undoStack: s3.undoStack, redoStack: s3.redoStack, chatHistory: s3.chatHistory, redoHistory: s3.redoHistory });
+    assert.ok(u1);
+    assert.equal(u1.page.design.accentColor, '#2563eb');
+    const r1 = stepRedoChange({ currentPage: u1.page, undoStack: u1.undoStack, redoStack: u1.redoStack, chatHistory: u1.chatHistory, redoHistory: u1.redoHistory });
+    assert.ok(r1);
+    assert.equal(r1.page.title, 'Renamed');
+
+    const moved = reorderSectionsRelative(basePage.sections, 's2', 's1', 'before');
+    assert.ok(moved);
+    assert.deepEqual(moved.map((s) => s.id), ['s2', 's1']);
+    assert.equal(reorderSectionsRelative(basePage.sections, 's1', 's2', 'before'), null);
   });
 });

@@ -4,7 +4,7 @@ import type { JsonSchemaProperty, WidgetJsonSchema } from '../../core/types.ts';
 type Props = {
   schema: WidgetJsonSchema;
   propsValue: Record<string, unknown>;
-  onChange: (nextProps: Record<string, unknown>) => void;
+  onChange: (nextProps: Record<string, unknown>, fieldKey?: string, fieldTitle?: string) => void;
   validationError?: string | null;
 };
 
@@ -18,7 +18,7 @@ function defaultForField(spec: JsonSchemaProperty): unknown {
 
 export function SchemaForm({ schema, propsValue, onChange, validationError }: Props) {
   const updateField = (key: string, val: unknown) => {
-    onChange({ ...propsValue, [key]: val });
+    onChange({ ...propsValue, [key]: val }, key, schema.properties[key]?.title || key);
   };
 
   return (

@@ -144,9 +144,12 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         slug: 'selecting-and-moving',
         title: 'Selecting & moving elements',
-        summary: 'Reorder, duplicate, hide, or delete sections.',
+        summary: 'Select and deselect with the blue outline, drag or arrow-reorder, delete with confirm, and undo from chat history.',
         sections: [
-          { heading: 'Section controls', body: 'Use the up/down arrows to reorder, Dup to clone a section, Hide to omit from live render without deleting, or x to remove.' },
+          { heading: 'Select & clear selection', body: 'Click any element on the canvas to highlight it with a solid blue outline and open its toolbar, Customize panel, and AI chat target. Click an empty area of the canvas, click Clear, or press Escape to clear selection (inside widgets, Escape first steps up from an inner sub-part to the whole element, then clears).' },
+          { heading: 'Move & re-order', body: 'Drag any selected element up or down on the canvas or in the Sections list—a blue landing line shows where it will drop—or use the up/down arrows on the element toolbar.' },
+          { heading: 'Delete & confirm', body: 'Click Delete on the element toolbar or section card and confirm removal. Every change is saved automatically as you edit.' },
+          { heading: 'Undo from chat history', body: 'Every change, add, move, and delete is recorded in Chat & History. Open the ⋮ menu on the latest change row to undo it. Repeated tweaks to the same control collapse into one undo step.' },
         ],
       },
       {
