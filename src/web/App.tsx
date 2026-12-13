@@ -4,6 +4,7 @@ import { MarketingPage } from './pages/MarketingPage.tsx';
 import { PlaygroundPage } from './pages/PlaygroundPage.tsx';
 import { EditorPage } from './pages/EditorPage.tsx';
 import { LoginWall, SettingsPage } from './pages/AuthAndSettingsPage.tsx';
+import { AnalyticsPage, HelpCenterPage, MediaLibraryPage } from './pages/DashboardExtrasPage.tsx';
 
 export function App() {
   const [route, setRoute] = useState<string>(() => window.location.pathname || '/');
@@ -84,7 +85,7 @@ export function App() {
 
   const isAuthRoute = route === '/login' || route === '/auth/login' || route === '/auth/register';
   const isEditorCanvasRoute = route.startsWith('/editor/');
-  const isProtectedRoute = isEditorCanvasRoute || route === '/app' || route === '/settings';
+  const isProtectedRoute = isEditorCanvasRoute || route === '/app' || route === '/settings' || route === '/analytics';
 
   if (isAuthRoute || (isProtectedRoute && !isAuthed)) {
     return (
@@ -134,6 +135,13 @@ export function App() {
             <button className={`nav-btn ${route === '/app' ? 'active' : ''}`} onClick={() => navigate('/app')}>
               <span>Your Stories</span>
             </button>
+            <button className={`nav-btn ${route === '/analytics' ? 'active' : ''}`} onClick={() => navigate('/analytics')}>
+              <span>Analytics</span>
+            </button>
+            <button className={`nav-btn ${route === '/media' ? 'active' : ''}`} onClick={() => navigate('/media')}>
+              <span>Media</span>
+              <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.8 }}>16</span>
+            </button>
             <button className={`nav-btn ${route === '/templates' ? 'active' : ''}`} onClick={() => navigate('/templates')}>
               <span>Templates</span>
               <span style={{ fontFamily: 'var(--mono)', fontSize: '0.72rem', opacity: 0.8 }}>151</span>
@@ -145,7 +153,10 @@ export function App() {
             <button className={`nav-btn ${route.startsWith('/tools/') ? 'active' : ''}`} onClick={() => navigate('/tools/data-storytelling-maker/')}>
               <span>Free Makers</span>
             </button>
-            <button className={`nav-btn ${route === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings?tab=billing')}>
+            <button className={`nav-btn ${route === '/help' ? 'active' : ''}`} onClick={() => navigate('/help')}>
+              <span>Help</span>
+            </button>
+            <button className={`nav-btn ${route === '/settings' ? 'active' : ''}`} onClick={() => navigate('/settings?tab=preferences')}>
               <span>Settings</span>
             </button>
           </nav>
@@ -196,6 +207,12 @@ export function App() {
             navigate={navigate}
             onTryInEditor={handleTryWcfgInEditor}
           />
+        ) : route === '/analytics' ? (
+          <AnalyticsPage navigate={navigate} />
+        ) : route === '/media' ? (
+          <MediaLibraryPage navigate={navigate} />
+        ) : route === '/help' ? (
+          <HelpCenterPage />
         ) : route === '/settings' ? (
           <SettingsPage onBalanceChange={setBalance} />
         ) : route === '/app' ? (

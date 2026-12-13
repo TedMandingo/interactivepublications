@@ -149,20 +149,37 @@ export function LoginWall({ initialMode = 'login', navigate, onAuthed }: AuthPro
 
 export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number) => void }) {
   const params = new URLSearchParams(window.location.search);
-  const initialTab = params.get('tab') || 'billing';
-  const [tab, setTab] = useState(initialTab);
+  const rawTab = params.get('tab') || 'preferences';
+  const mappedTab =
+    rawTab === 'billing' ? 'billing'
+    : rawTab === 'integrations' ? 'integrations'
+    : rawTab === 'workspace' || rawTab === 'team' || rawTab === 'domains' || rawTab === 'audit' ? 'workspace'
+    : 'preferences';
+
+  const [tab, setTab] = useState<'preferences' | 'billing' | 'workspace' | 'integrations'>(mappedTab);
   const [data, setData] = useState<Record<string, unknown> | null>(null);
-  const [newKeyName, setNewKeyName] = useState('Claude Code Key');
+  const [displayName, setDisplayName] = useState('');
+  const [formNotify, setFormNotify] = useState(true);
+  const [lang, setLang] = useState('auto');
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('yearly');
+  const [selectedProTier, setSelectedProTier] = useState<'pro_250' | 'pro_1000' | 'pro_3000'>('pro_250');
+  const [wsName, setWsName] = useState('');
+  const [newKeyName, setNewKeyName] = useState('WordPress');
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [newDomain, setNewDomain] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
   const [memberName, setMemberName] = useState('');
+  const [memberRole, setMemberRole] = useState<'editor' | 'viewer' | 'admin'>('editor');
   const [channel, setChannel] = useState<'stripe' | 'shopify'>('stripe');
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = () => {
     api.getSettings().then((d) => {
       setData(d);
+      const u = d.user as { name: string };
+      const w = d.workspace as { name: string };
+      setDisplayName(u.name);
+      setWsName(w.name);
       if (typeof d.balance === 'number') onBalanceChange(d.balance);
     });
   };
@@ -173,8 +190,8 @@ export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number)
 
   if (!data) return <div className="container">Loading settings...</div>;
 
-  const user = data.user as { email: string; name: string; id: string };
-  const workspace = data.workspace as { planId: string; billingInterval: string; billingChannel: string };
+  const user = data.user as { email: string; name: string; id: string; createdAt?: string };
+  const workspace = data.workspace as { name: string; planId: string; billingInterval: string; billingChannel: string };
   const balance = data.balance as number;
   const ledger = (data.ledger as Array<{ id: string; reason: string; amount: number; balanceAfter: number; createdAt: string }>) || [];
   const rec = data.reconciliation as { sumAmount: number; latestBalanceAfter: number; matched: boolean };
@@ -184,71 +201,181 @@ export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number)
   const mcpConns = (data.mcpConnections as Array<{ id: string; clientName: string; scopes: string[]; revokedAt?: string }>) || [];
   const auditLogs = (data.auditLogs as Array<{ id: string; action: string; actorVia: string; targetId: string; createdAt: string }>) || [];
 
+  const mcpCliCmd = `claude mcp add --transport http scrollcraft ${window.location.origin}/mcp`;
+
   return (
-    <div className="container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+    <div className="container" style={{ display: 'grid', gap: '1.25rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
-          <span className="pill">Plan: {workspace.planId} · Billing: {workspace.billingChannel}</span>
-          <h1 style={{ margin: '0.35rem 0 0' }}>Workspace Settings</h1>
+          <span className="pill">Plan: {workspace.planId} · {balance} credits · Channel: {workspace.billingChannel}</span>
+          <h1 style={{ margin: '0.35rem 0 0' }}>Settings</h1>
         </div>
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-          {['profile', 'billing', 'integrations', 'domains', 'team', 'audit'].map((t) => (
-            <button key={t} className={`btn btn-sm ${tab === t ? 'btn-primary' : ''}`} onClick={() => setTab(t)}>
-              {t}
+          {([
+            ['preferences', 'Preferences'],
+            ['billing', 'Billing'],
+            ['workspace', 'Workspace'],
+            ['integrations', 'Integrations'],
+          ] as const).map(([key, label]) => (
+            <button key={key} className={`btn btn-sm ${tab === key ? 'btn-primary' : ''}`} onClick={() => setTab(key)}>
+              {label}
             </button>
           ))}
         </div>
       </div>
 
-      {msg && <div className="warn-box" style={{ marginBottom: '1rem' }}>{msg}</div>}
+      {msg && <div className="warn-box">{msg}</div>}
 
-      {tab === 'profile' && (
-        <div className="card">
-          <h2 style={{ marginTop: 0 }}>Profile</h2>
-          <p><strong>Name:</strong> {user.name}</p>
-          <p><strong>Email:</strong> {user.email}</p>
-          <p><strong>User ID:</strong> <code>{user.id}</code></p>
+      {/* TAB 1: PREFERENCES */}
+      {tab === 'preferences' && (
+        <div style={{ display: 'grid', gap: '1.25rem', maxWidth: 760 }}>
+          <div className="card" style={{ display: 'grid', gap: '0.85rem' }}>
+            <h2 style={{ margin: 0 }}>Profile</h2>
+            <div>
+              <label className="label">Display Name</label>
+              <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+            </div>
+            <div>
+              <label className="label">Email</label>
+              <input className="input" value={user.email} disabled />
+            </div>
+            <div>
+              <button className="btn btn-primary" onClick={() => setMsg(`Saved preferences for ${displayName}.`)}>Save Changes</button>
+            </div>
+          </div>
+
+          <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
+            <div>
+              <h3 style={{ margin: 0 }}>Form submission notifications</h3>
+              <p className="muted" style={{ margin: '0.2rem 0 0', fontSize: '0.84rem' }}>Receive an email when a viewer submits a form on your story.</p>
+            </div>
+            <button className={`btn btn-sm ${formNotify ? 'btn-primary' : ''}`} onClick={() => setFormNotify(!formNotify)}>
+              {formNotify ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div className="card" style={{ display: 'grid', gap: '0.65rem' }}>
+            <h3 style={{ margin: 0 }}>Language</h3>
+            <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>The language of the app and of the emails we send you.</p>
+            <select className="select" style={{ maxWidth: 300 }} value={lang} onChange={(e) => setLang(e.target.value)}>
+              <option value="auto">Automatic (browser language)</option>
+              <option value="en">English</option>
+              <option value="de">Deutsch</option>
+            </select>
+          </div>
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Account info</h3>
+            <div className="muted" style={{ fontSize: '0.86rem' }}>
+              <div><strong>Plan:</strong> {workspace.planId}</div>
+              <div><strong>User ID:</strong> <code>{user.id}</code></div>
+              {user.createdAt && <div><strong>Member since:</strong> {user.createdAt.slice(0, 10)}</div>}
+            </div>
+          </div>
+
+          <div className="card" style={{ borderColor: 'rgba(248,113,113,0.4)' }}>
+            <h3 style={{ marginTop: 0, color: '#fecaca' }}>Danger Zone</h3>
+            <p className="muted" style={{ fontSize: '0.84rem' }}>Permanently delete your login, stories, media, and subscriptions.</p>
+            <button className="btn btn-sm btn-danger" disabled>Delete Account (contact support)</button>
+          </div>
         </div>
       )}
 
+      {/* TAB 2: BILLING */}
       {tab === 'billing' && (
         <div style={{ display: 'grid', gap: '1.25rem' }}>
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Credits &amp; Plan ({balance} credits)</h2>
-                <div className="muted" style={{ fontSize: '0.84rem' }}>
-                  Ledger reconciliation: sum={rec.sumAmount}, latest={rec.latestBalanceAfter}, matched={String(rec.matched)}
-                </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem' }}>
+              <button className={`btn btn-sm ${billingCycle === 'monthly' ? 'btn-primary' : ''}`} onClick={() => setBillingCycle('monthly')}>Monthly</button>
+              <button className={`btn btn-sm ${billingCycle === 'yearly' ? 'btn-primary' : ''}`} onClick={() => setBillingCycle('yearly')}>Yearly (Save 17%)</button>
+            </div>
+            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+              <label className="muted" style={{ fontSize: '0.82rem' }}>Billing channel:</label>
+              <select className="select" style={{ width: 'auto' }} value={channel} onChange={(e) => setChannel(e.target.value as 'stripe' | 'shopify')}>
+                <option value="stripe">Direct (Stripe)</option>
+                <option value="shopify">Shopify App Invoice</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid-3">
+            {/* Free */}
+            <div className="card" style={{ display: 'grid', gap: '0.75rem', alignContent: 'start' }}>
+              <span className="pill">Free</span>
+              <div style={{ fontSize: '2rem', fontWeight: 800 }}>$0<span className="muted" style={{ fontSize: '0.9rem' }}>/mo</span></div>
+              <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>50 one-time credits · 1 published story on subdomain · All templates &amp; widgets.</p>
+            </div>
+
+            {/* Pro */}
+            <div className="card" style={{ borderColor: 'var(--accent)', display: 'grid', gap: '0.75rem' }}>
+              <span className="pill">Pro · All Features Included</span>
+              <div style={{ display: 'grid', gap: '0.45rem' }}>
+                {([
+                  ['pro_250', '250 credits / mo', 12, 10],
+                  ['pro_1000', '1,000 credits / mo (Most popular)', 29, 24],
+                  ['pro_3000', '3,000 credits / mo', 59, 49],
+                ] as const).map(([pid, label, mo, yr]) => (
+                  <label key={pid} className="recon-row" style={{ cursor: 'pointer' }}>
+                    <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      <input type="radio" name="pro-tier" checked={selectedProTier === pid} onChange={() => setSelectedProTier(pid)} />
+                      <span>{label}</span>
+                    </span>
+                    <strong style={{ color: 'var(--accent)' }}>${billingCycle === 'yearly' ? yr : mo}/mo</strong>
+                  </label>
+                ))}
               </div>
-              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                <label className="muted" style={{ fontSize: '0.82rem' }}>Billing channel:</label>
-                <select className="select" style={{ width: 'auto' }} value={channel} onChange={(e) => setChannel(e.target.value as 'stripe' | 'shopify')}>
-                  <option value="stripe">Direct (Stripe)</option>
-                  <option value="shopify">Shopify App Invoice</option>
-                </select>
+              <button
+                className="btn btn-primary"
+                onClick={async () => {
+                  await api.upgradePlan(selectedProTier, billingCycle, channel);
+                  setMsg(`Upgraded to ${selectedProTier} (${billingCycle}, ${channel}) and granted monthly credits.`);
+                  load();
+                }}
+              >
+                Activate {selectedProTier.replace('_', ' ')} ({billingCycle})
+              </button>
+            </div>
+
+            {/* Hosting */}
+            <div className="card" style={{ display: 'grid', gap: '0.75rem', alignContent: 'start' }}>
+              <span className="pill">Hosting</span>
+              <div style={{ fontSize: '2rem', fontWeight: 800 }}>$49<span className="muted" style={{ fontSize: '0.9rem' }}>/year</span></div>
+              <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>Keep published stories live with custom domains &amp; no watermark without monthly AI credits.</p>
+            </div>
+          </div>
+
+          {/* Credit Usage & Boosters */}
+          <div className="grid-2">
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Credit Usage Rates</h3>
+              <div style={{ display: 'grid', gap: '0.45rem', fontSize: '0.84rem' }}>
+                <div className="recon-row"><span>Full story generation</span><strong>48–72 credits</strong></div>
+                <div className="recon-row"><span>Hero video / clip</span><strong>20 credits</strong></div>
+                <div className="recon-row"><span>AI image generation</span><strong>4 credits</strong></div>
+                <div className="recon-row"><span>Depth Parallax / AI Spotlight</span><strong>25 credits</strong></div>
+                <div className="recon-row"><span>AI chat edit / rewrite</span><strong>2–4 credits</strong></div>
+                <div className="recon-row"><span>Manual edits, Playground, MCP read/render</span><strong style={{ color: 'var(--accent)' }}>0 credits</strong></div>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '0.6rem', marginTop: '1rem', flexWrap: 'wrap' }}>
-              {(['pro_250', 'pro_1000', 'pro_3000'] as const).map((pid) => (
-                <button
-                  key={pid}
-                  className="btn btn-primary"
-                  onClick={async () => {
-                    await api.upgradePlan(pid, 'yearly', channel);
-                    setMsg(`Upgraded to ${pid} (${channel}) and granted monthly credits.`);
-                    load();
-                  }}
-                >
-                  Upgrade {pid.replace('_', ' ')} (Yearly)
-                </button>
-              ))}
+
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>On-Demand Credit Boosters</h3>
+              <p className="muted" style={{ fontSize: '0.82rem', marginTop: 0 }}>Credits never expire and stack on top of your plan.</p>
+              <div style={{ display: 'grid', gap: '0.45rem', fontSize: '0.84rem' }}>
+                <div className="recon-row"><span>The Spark · 100 credits</span><strong>$10</strong></div>
+                <div className="recon-row"><span>The Scene · 250 credits</span><strong>$20</strong></div>
+                <div className="recon-row"><span>The Sequel · 500 credits</span><strong>$35</strong></div>
+                <div className="recon-row"><span>The Epic · 1,000 credits</span><strong>$60</strong></div>
+              </div>
             </div>
           </div>
 
           <div className="card">
-            <h3 style={{ marginTop: 0 }}>Immutable Credit Ledger</h3>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+              <h3 style={{ margin: 0 }}>Immutable Credit Ledger ({balance} remaining)</h3>
+              <span className="pill">reconciled: {String(rec.matched)} (sum={rec.sumAmount})</span>
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left' }}>
                   <th style={{ padding: '0.45rem' }}>Reason</th>
@@ -272,12 +399,125 @@ export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number)
         </div>
       )}
 
+      {/* TAB 3: WORKSPACE (General, Members, Custom Domains, Audit) */}
+      {tab === 'workspace' && (
+        <div style={{ display: 'grid', gap: '1.25rem' }}>
+          <div className="card" style={{ display: 'grid', gap: '0.75rem', maxWidth: 640 }}>
+            <h2 style={{ margin: 0 }}>General</h2>
+            <div>
+              <label className="label">Workspace Name</label>
+              <input className="input" value={wsName} onChange={(e) => setWsName(e.target.value)} />
+            </div>
+            <div>
+              <button className="btn btn-sm btn-primary" onClick={() => setMsg(`Updated workspace name to "${wsName}".`)}>Save Changes</button>
+            </div>
+          </div>
+
+          <div className="card" style={{ display: 'grid', gap: '0.85rem' }}>
+            <h2 style={{ margin: 0 }}>Members ({members.length})</h2>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <input className="input" style={{ flex: 1 }} value={memberName} onChange={(e) => setMemberName(e.target.value)} placeholder="Teammate name" />
+              <input className="input" style={{ flex: 1 }} value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} placeholder="colleague@example.com" />
+              <select className="select" style={{ width: 'auto' }} value={memberRole} onChange={(e) => setMemberRole(e.target.value as 'editor' | 'viewer' | 'admin')}>
+                <option value="editor">Editor</option>
+                <option value="viewer">Viewer</option>
+                <option value="admin">Admin</option>
+              </select>
+              <button
+                className="btn btn-primary"
+                disabled={!memberEmail.trim()}
+                onClick={async () => {
+                  try {
+                    await api.addMember(memberEmail, memberName || memberEmail.split('@')[0], memberRole);
+                    setMemberEmail('');
+                    setMemberName('');
+                    load();
+                  } catch (e) {
+                    setMsg(e instanceof Error ? e.message : 'Error');
+                  }
+                }}
+              >
+                Send
+              </button>
+            </div>
+            {members.map((m) => (
+              <div key={m.userId} className="recon-row">
+                <span>{m.name} ({m.email}) · <span className="pill">{m.role}</span></span>
+                {m.role !== 'owner' && (
+                  <button className="btn btn-sm btn-danger" onClick={async () => { await api.removeMember(m.userId); load(); }}>Remove</button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="card" style={{ display: 'grid', gap: '0.85rem' }}>
+            <h2 style={{ margin: 0 }}>Custom Domains (Pro)</h2>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <input className="input" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} placeholder="stories.yourdomain.com" />
+              <button
+                className="btn btn-primary"
+                onClick={async () => {
+                  try {
+                    await api.addDomain(newDomain);
+                    setNewDomain('');
+                    load();
+                  } catch (e) {
+                    setMsg(e instanceof Error ? e.message : 'Error');
+                  }
+                }}
+              >
+                Add Domain
+              </button>
+            </div>
+            {domains.map((d) => (
+              <div key={d.id} className="recon-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong>{d.hostname} <span className="pill">{d.status}</span></strong>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <button className="btn btn-sm btn-primary" onClick={async () => { await api.verifyDomain(d.id); load(); }}>Verify DNS</button>
+                    <button className="btn btn-sm btn-danger" onClick={async () => { await api.removeDomain(d.id); load(); }}>Rollback</button>
+                  </div>
+                </div>
+                <div className="muted" style={{ fontSize: '0.78rem' }}>
+                  CNAME &rarr; <code>{d.cnameTarget}</code> | TXT <code>{d.txtRecordName}</code> = <code>{d.txtRecordValue}</code>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Audit Log</h3>
+            {auditLogs.map((a) => (
+              <div key={a.id} style={{ borderBottom: '1px solid var(--border)', padding: '0.45rem 0', fontSize: '0.8rem' }}>
+                <strong>{a.action}</strong> via <code>{a.actorVia}</code> on <code>{a.targetId}</code> <span className="muted">({a.createdAt})</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: INTEGRATIONS (Shopify, WordPress, MCP Coding Agents) */}
       {tab === 'integrations' && (
         <div style={{ display: 'grid', gap: '1.25rem' }}>
-          <div className="card" style={{ display: 'grid', gap: '0.75rem' }}>
-            <h2 style={{ margin: 0 }}>Personal API Keys (<code>stl_...</code>)</h2>
+          <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+            <div>
+              <span className="pill">Storefront</span>
+              <h2 style={{ margin: '0.35rem 0 0.2rem' }}>Shopify</h2>
+              <p className="muted" style={{ margin: 0, fontSize: '0.86rem' }}>
+                Connect your store from the Shopify App Store to build shoppable stories as pages, blog articles, or OS 2.0 theme app blocks.
+              </p>
+            </div>
+            <button className="btn btn-primary" onClick={() => setMsg('Shopify storefront channel selected in Billing tab.')}>Get the Shopify app</button>
+          </div>
+
+          <div className="card" style={{ display: 'grid', gap: '0.85rem' }}>
+            <span className="pill" style={{ width: 'fit-content' }}>WordPress 6.6+ / PHP 7.4+</span>
+            <h2 style={{ margin: 0 }}>Connect WordPress</h2>
+            <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+              1. Create an API key (<code>stl_...</code>) · 2. Install the official Scrollytelling WordPress plugin and paste your key under <strong>Settings &rarr; Scrollytelling</strong>.
+            </p>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <input className="input" value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} />
+              <input className="input" value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} placeholder="Key name (e.g. WordPress)" />
               <button
                 className="btn btn-primary"
                 onClick={async () => {
@@ -286,7 +526,7 @@ export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number)
                   load();
                 }}
               >
-                Create Key
+                Create key
               </button>
             </div>
             {revealedKey && (
@@ -294,21 +534,33 @@ export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number)
                 <strong>Copy now (shown once):</strong> <code>{revealedKey}</code>
               </div>
             )}
-            {apiKeys.map((k) => (
-              <div key={k.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '0.5rem' }}>
-                <div>
-                  <strong>{k.name}</strong> (<code>{k.prefix}...</code>) · {k.scopes.join(', ')} {k.revokedAt ? '· REVOKED' : ''}
+            {apiKeys.length === 0 ? (
+              <div className="muted" style={{ fontSize: '0.82rem' }}>No keys yet.</div>
+            ) : (
+              apiKeys.map((k) => (
+                <div key={k.id} className="recon-row">
+                  <div>
+                    <strong>{k.name}</strong> (<code>{k.prefix}...</code>) · {k.scopes.join(', ')} {k.revokedAt ? '· REVOKED' : ''}
+                  </div>
+                  {!k.revokedAt && (
+                    <button className="btn btn-sm btn-danger" onClick={async () => { await api.revokeApiKey(k.id); load(); }}>Revoke</button>
+                  )}
                 </div>
-                {!k.revokedAt && (
-                  <button className="btn btn-sm btn-danger" onClick={async () => { await api.revokeApiKey(k.id); load(); }}>Revoke</button>
-                )}
-              </div>
-            ))}
+              ))
+            )}
           </div>
 
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}>MCP Server Setup (Claude Code / Cursor / VS Code)</h3>
-            <pre style={{ background: 'var(--bg)', padding: '0.85rem', borderRadius: 8, overflowX: 'auto', fontSize: '0.8rem' }}>
+          <div className="card" style={{ display: 'grid', gap: '0.75rem' }}>
+            <span className="pill" style={{ width: 'fit-content' }}>No AI credits are used for read/render tools</span>
+            <h2 style={{ margin: 0 }}>Coding agents (MCP)</h2>
+            <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+              Connect Claude Code, Cursor, or VS Code to search all widgets, render paste-ready HTML, and publish stories over Streamable HTTP + OAuth 2.1.
+            </p>
+            <div className="recon-row">
+              <code style={{ fontSize: '0.8rem', overflowX: 'auto' }}>{mcpCliCmd}</code>
+              <button className="btn btn-sm" onClick={() => { navigator.clipboard?.writeText(mcpCliCmd); setMsg('Copied Claude Code MCP command.'); }}>Copy</button>
+            </div>
+            <pre style={{ background: '#030a0a', padding: '0.85rem', borderRadius: 10, border: '1px solid var(--border)', overflowX: 'auto', fontSize: '0.78rem', margin: 0 }}>
 {JSON.stringify({
   mcpServers: {
     scrollcraft: {
@@ -319,95 +571,18 @@ export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number)
   },
 }, null, 2)}
             </pre>
-            <h4>Active OAuth MCP Connections</h4>
-            {mcpConns.length === 0 ? <p className="muted">No OAuth MCP clients connected yet.</p> : mcpConns.map((c) => (
-              <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.4rem 0' }}>
-                <span>{c.clientName} ({c.scopes.join(', ')}) {c.revokedAt ? '· REVOKED' : ''}</span>
-                {!c.revokedAt && <button className="btn btn-sm btn-danger" onClick={async () => { await api.revokeMcp(c.id); load(); }}>Disconnect</button>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tab === 'domains' && (
-        <div className="card" style={{ display: 'grid', gap: '0.85rem' }}>
-          <h2 style={{ margin: 0 }}>Custom Domains (Pro)</h2>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <input className="input" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} placeholder="stories.yourdomain.com" />
-            <button
-              className="btn btn-primary"
-              onClick={async () => {
-                try {
-                  await api.addDomain(newDomain);
-                  setNewDomain('');
-                  load();
-                } catch (e) {
-                  setMsg(e instanceof Error ? e.message : 'Error');
-                }
-              }}
-            >
-              Add Domain
-            </button>
-          </div>
-          {domains.map((d) => (
-            <div key={d.id} style={{ background: 'var(--bg)', padding: '0.75rem', borderRadius: 8, border: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong>{d.hostname} <span className="pill">{d.status}</span></strong>
-                <div style={{ display: 'flex', gap: '0.4rem' }}>
-                  <button className="btn btn-sm btn-primary" onClick={async () => { await api.verifyDomain(d.id); load(); }}>Verify DNS</button>
-                  <button className="btn btn-sm btn-danger" onClick={async () => { await api.removeDomain(d.id); load(); }}>Rollback</button>
+            <h4 style={{ margin: '0.5rem 0 0' }}>Connected agents</h4>
+            {mcpConns.length === 0 ? (
+              <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>No agents connected yet.</p>
+            ) : (
+              mcpConns.map((c) => (
+                <div key={c.id} className="recon-row">
+                  <span>{c.clientName} ({c.scopes.join(', ')}) {c.revokedAt ? '· REVOKED' : ''}</span>
+                  {!c.revokedAt && <button className="btn btn-sm btn-danger" onClick={async () => { await api.revokeMcp(c.id); load(); }}>Disconnect</button>}
                 </div>
-              </div>
-              <div className="muted" style={{ fontSize: '0.78rem', marginTop: '0.4rem' }}>
-                CNAME &rarr; <code>{d.cnameTarget}</code> | TXT <code>{d.txtRecordName}</code> = <code>{d.txtRecordValue}</code>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {tab === 'team' && (
-        <div className="card" style={{ display: 'grid', gap: '0.85rem' }}>
-          <h2 style={{ margin: 0 }}>Team Members (Pro Shared Workspaces)</h2>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <input className="input" style={{ flex: 1 }} value={memberName} onChange={(e) => setMemberName(e.target.value)} placeholder="Teammate name" />
-            <input className="input" style={{ flex: 1 }} value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} placeholder="teammate@company.com" />
-            <button
-              className="btn btn-primary"
-              onClick={async () => {
-                try {
-                  await api.addMember(memberEmail, memberName, 'editor');
-                  setMemberEmail('');
-                  setMemberName('');
-                  load();
-                } catch (e) {
-                  setMsg(e instanceof Error ? e.message : 'Error');
-                }
-              }}
-            >
-              Invite Editor
-            </button>
+              ))
+            )}
           </div>
-          {members.map((m) => (
-            <div key={m.userId} style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border)', paddingTop: '0.5rem' }}>
-              <span>{m.name} ({m.email}) — <strong>{m.role}</strong></span>
-              {m.role !== 'owner' && (
-                <button className="btn btn-sm btn-danger" onClick={async () => { await api.removeMember(m.userId); load(); }}>Remove</button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {tab === 'audit' && (
-        <div className="card">
-          <h2 style={{ marginTop: 0 }}>Audit Log (Human &amp; Agent Actions)</h2>
-          {auditLogs.map((a) => (
-            <div key={a.id} style={{ borderBottom: '1px solid var(--border)', padding: '0.45rem 0', fontSize: '0.82rem' }}>
-              <strong>{a.action}</strong> via <code>{a.actorVia}</code> on <code>{a.targetId}</code> <span className="muted">({a.createdAt})</span>
-            </div>
-          ))}
         </div>
       )}
     </div>

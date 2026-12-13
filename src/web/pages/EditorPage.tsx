@@ -5,6 +5,7 @@ import { checkTokenContrast, SUPPORTED_FONTS } from '../../core/theme.ts';
 import { CREDIT_COSTS } from '../../core/pricing.ts';
 import type { ScenePlan } from '../../core/generation.ts';
 import { SchemaForm } from '../components/SchemaForm.tsx';
+import { UNSPLASH_ARCHITECTURE_PHOTOS } from '../../core/dummy-content.ts';
 
 type Props = {
   storyId?: string;
@@ -25,6 +26,7 @@ type SampleItem = {
 };
 
 const BUILTIN_MEDIA = [
+  ...UNSPLASH_ARCHITECTURE_PHOTOS.map((p) => ({ label: p.title, url: p.url, preview: p.url })),
   { label: 'Sample Plate 1', url: 'https://images.scrollcraft.local/sample-1.svg', preview: '/app-assets/samples/sample-1.svg' },
   { label: 'Sample Plate 2', url: 'https://images.scrollcraft.local/sample-2.svg', preview: '/app-assets/samples/sample-2.svg' },
   { label: 'Sample Plate 3', url: 'https://images.scrollcraft.local/sample-3.svg', preview: '/app-assets/samples/sample-3.svg' },
