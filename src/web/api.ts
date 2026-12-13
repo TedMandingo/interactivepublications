@@ -160,8 +160,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ page, checkpointLabel }),
     }),
-  renderStory: (id: string, page?: Page) =>
-    apiFetch<{ html: string }>(`/api/stories/${id}/render`, { method: 'POST', body: JSON.stringify({ page }) }),
+  renderStory: (id: string, page?: Page, editorSelectedSectionId?: string) =>
+    apiFetch<{ html: string }>(`/api/stories/${id}/render`, {
+      method: 'POST',
+      body: JSON.stringify({ page, ...(editorSelectedSectionId !== undefined ? { editorSelectedSectionId } : {}) }),
+    }),
   aiAction: (
     id: string,
     sectionId: string,

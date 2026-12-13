@@ -321,6 +321,28 @@ export function HelpCenterPage({
                 </button>
               </div>
             )}
+            {activeArticle.slug === 'editor-tour' && (
+              <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    try {
+                      const list = await api.listStories();
+                      if (list.stories[0]) {
+                        navigate(`/editor/${list.stories[0].id}?tour=1`);
+                        return;
+                      }
+                      const created = await api.createStory({ templateId: 'data-storytelling-flagship' });
+                      navigate(`/editor/${created.story.id}?tour=1`);
+                    } catch {
+                      navigate('/auth/login');
+                    }
+                  }}
+                >
+                  Launch Interactive Tour in Editor &rarr;
+                </button>
+              </div>
+            )}
           </article>
         ) : (
           <>

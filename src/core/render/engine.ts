@@ -18,6 +18,7 @@ export type RenderOptions = {
   watermark?: boolean;
   canonicalUrl?: string;
   oEmbedUrl?: string;
+  editorSelectedSectionId?: string;
 };
 
 function renderWidgetBody(
@@ -204,6 +205,23 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
 
   const canonical = page.settings?.canonicalUrl || opts.canonicalUrl;
 
+  const editorOverlayHtml = opts.editorSelectedSectionId !== undefined
+    ? `<style>
+        [data-sc-widget] { cursor: pointer; transition: outline-color 120ms ease; }
+        [data-sc-widget]:hover { outline: 2px dashed rgba(99, 102, 241, 0.65); outline-offset: -2px; }
+        [data-sc-widget="${escapeAttr(opts.editorSelectedSectionId)}"] { outline: 2px solid #6366f1 !important; outline-offset: -2px; }
+      </style>
+      <script>
+        document.addEventListener('click', function(ev) {
+          var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
+          if (!sec) return;
+          var a = ev.target.closest('a');
+          if (a) ev.preventDefault();
+          window.parent.postMessage({ type: 'sc:select-section', sectionId: sec.getAttribute('data-sc-widget') }, '*');
+        }, true);
+      </script>`
+    : '';
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -236,6 +254,7 @@ ${footerHtml}
 ${gdprHtml}
 <noscript><div style="padding:1rem;border-top:1px solid ${resolved.borderColor}">JavaScript is disabled; reading in static accessible mode.</div></noscript>
 <script>${SHARED_RUNTIME_JS}</script>
+${editorOverlayHtml}
 </body>
 </html>`;
 }

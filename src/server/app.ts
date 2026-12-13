@@ -647,11 +647,14 @@ export function createAppHandler(store: AppStore, opts: { distDir?: string; feat
           }
 
           if (sub === 'render' && method === 'POST') {
-            const body = await readJson<{ page?: Page }>(req);
+            const body = await readJson<{ page?: Page; editorSelectedSectionId?: string }>(req);
             const targetPage = body.page ?? story.page;
             const rendered = renderStory(targetPage, {
               storyId: story.id,
               watermark: !PRICING_PLANS[workspace.planId].watermarkRemoved,
+              ...(body.editorSelectedSectionId !== undefined
+                ? { editorSelectedSectionId: body.editorSelectedSectionId }
+                : {}),
             });
             json(res, 200, { html: rendered });
             return;

@@ -124,9 +124,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         slug: 'editor-tour',
         title: 'Editor tour',
-        summary: 'Top bar controls, multi-purpose left sidebar, bottom 4-button rail, and live canvas.',
+        summary: 'Every part of the editor labelled: canvas, top bar, left panel, Edit/Preview, Mobile view, and Open in new tab.',
         sections: [
-          { heading: '2-Pane workspace', body: 'The top bar houses Story menu, Edit/Preview toggle, Open in new tab, Mobile view, Undo/Redo, Credits badge, + Add element, and Publish story. The left sidebar switches between Sections, Contextual Inspector, Styles, Header, Footer, and Settings.' },
+          { heading: 'Edit Mode, Preview Mode & Mobile View', body: 'Use Edit | Preview in the top bar to read your story without edit outlines (press Esc to exit Preview). Toggle Mobile/Desktop to test the 375px phone frame, or click Open in new tab for a full-screen reader render.' },
+          { heading: 'Canvas Click-to-Select', body: 'Click any section directly on the live canvas to outline it and open its contextual Widget & Section Inspector in the left panel. Press Esc to step back to the section list.' },
+          { heading: 'Left Panel, Bottom Rail & AI Prompt', body: 'The left panel switches between Sections, Inspector (Widget/Section), and the bottom 4-button rail (Styles, Header, Footer, Settings). Use the bottom AI prompt inside the Inspector to request rewrites (-4 credits) or make manual edits for free.' },
         ],
       },
       {

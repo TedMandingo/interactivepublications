@@ -75,6 +75,8 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
   const [insertAfterIndex, setInsertAfterIndex] = useState<number | null>(null);
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [showStoryMenu, setShowStoryMenu] = useState(false);
+  const [showTour, setShowTour] = useState<boolean>(() => new URLSearchParams(window.location.search).get('tour') === '1');
+  const [tourStep, setTourStep] = useState(0);
   const [showGenModal, setShowGenModal] = useState(false);
   const [publishSlug, setPublishSlug] = useState('');
   const [aiPromptText, setAiPromptText] = useState('');
@@ -142,12 +144,23 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     if (!story || !page) return;
     const t = setTimeout(() => {
       api
-        .renderStory(story.id, page)
+        .renderStory(story.id, page, editorMode === 'edit' ? selectedSecId : undefined)
         .then((r) => setPreviewHtml(r.html))
         .catch((e) => setErrorMsg(e instanceof Error ? e.message : 'Render error'));
     }, 180);
     return () => clearTimeout(t);
-  }, [story?.id, page]);
+  }, [story?.id, page, editorMode, selectedSecId]);
+
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data && typeof ev.data === 'object' && ev.data.type === 'sc:select-section' && typeof ev.data.sectionId === 'string') {
+        setSelectedSecId(ev.data.sectionId);
+        setLeftPanel('inspector');
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
 
   useEffect(() => {
     if (!story || !page || saveState !== 'saving') return;
@@ -196,7 +209,11 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && editorMode === 'preview') setEditorMode('edit');
+      if (e.key === 'Escape') {
+        if (showTour) setShowTour(false);
+        else if (editorMode === 'preview') setEditorMode('edit');
+        else if (leftPanel === 'inspector') setLeftPanel('sections');
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -207,7 +224,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editorMode, undoStack, redoStack, page]);
+  }, [editorMode, leftPanel, showTour, undoStack, redoStack, page]);
 
   // ── HOME DASHBOARD (matched 100% to app.scrollytelling.ai/) ─────────────────
   if (!storyId || !story || !page) {
@@ -672,10 +689,11 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
           {editorMode === 'preview' && <span className="muted" style={{ fontSize: '0.74rem' }}>Press Esc to exit preview</span>}
         </div>
 
-        {/* Right: Undo, Credits, + Add element, Publish story */}
+        {/* Right: Undo, Tour, Credits, + Add element, Publish story */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           <button className="btn btn-sm" onClick={undo} disabled={!undoStack.length} title="Undo (Cmd+Z)">Undo</button>
           <button className="btn btn-sm" onClick={redo} disabled={!redoStack.length} title="Redo (Cmd+Shift+Z)">Redo</button>
+          <button className="btn btn-sm" onClick={() => { setTourStep(0); setShowTour(true); }} title="Guided editor tour">Tour</button>
           <button className="btn btn-sm" style={{ color: 'var(--warn)' }} onClick={() => navigate('/settings?tab=billing')}>
             &#9889; {balance}
           </button>
@@ -1445,19 +1463,38 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
         {/* Center/Right Live Canvas */}
         <section className="editor-canvas-wrap">
           <div className="editor-viewport">
-            <iframe
-              title="Story Canvas"
-              srcDoc={previewHtml}
-              style={{
-                width: mobileView ? 375 : '100%',
-                height: '100%',
-                minHeight: 580,
-                border: '1px solid var(--border)',
-                borderRadius: 12,
-                background: page.design.backgroundColor,
-                boxShadow: 'var(--shadow-float)',
-              }}
-            />
+            <div
+              style={
+                mobileView
+                  ? {
+                      width: 395,
+                      height: '100%',
+                      maxHeight: 780,
+                      padding: '10px',
+                      borderRadius: 32,
+                      border: '2px solid rgba(255,255,255,0.22)',
+                      background: '#111114',
+                      boxShadow: 'var(--shadow-float)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                    }
+                  : { width: '100%', height: '100%', display: 'flex' }
+              }
+            >
+              <iframe
+                title="Story Canvas"
+                srcDoc={previewHtml}
+                style={{
+                  width: mobileView ? 371 : '100%',
+                  height: '100%',
+                  minHeight: 580,
+                  border: '1px solid var(--border)',
+                  borderRadius: mobileView ? 22 : 12,
+                  background: page.design.backgroundColor,
+                  boxShadow: mobileView ? 'none' : 'var(--shadow-float)',
+                }}
+              />
+            </div>
           </div>
         </section>
       </div>
@@ -1561,6 +1598,65 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
       )}
 
       {showGenModal && renderGenerationModal()}
+
+      {/* Guided Interactive Editor Tour (from /help/editor/editor-tour) */}
+      {showTour && (
+        <div style={{ position: 'fixed', bottom: 20, right: 20, zIndex: 95, width: 'min(420px, calc(100vw - 32px))' }}>
+          <div className="card" style={{ background: 'var(--surface-solid)', borderColor: 'var(--border-strong)', display: 'grid', gap: '0.7rem' }}>
+            {(() => {
+              const TOUR_STEPS = [
+                {
+                  title: '1. The Live Canvas (Click to Select)',
+                  body: 'Click any section directly inside the middle canvas to outline it and open its Widget & Section Inspector in the left panel. Press Esc to step back out.',
+                  action: () => { setEditorMode('edit'); setLeftPanel('inspector'); },
+                },
+                {
+                  title: '2. Edit Mode vs. Preview Mode',
+                  body: 'Switch between Edit and Preview in the top bar to read the story cleanly without selection outlines—press Esc anytime to return to Edit mode.',
+                  action: () => setEditorMode('preview'),
+                },
+                {
+                  title: '3. Desktop / Mobile Switch & Open in New Tab',
+                  body: 'Toggle Mobile view to check phone layout framing inside a 375px viewport, or click Open in new tab to inspect the full-page render.',
+                  action: () => { setEditorMode('edit'); setMobileView(true); },
+                },
+                {
+                  title: '4. Customize Panel, AI Prompt & Bottom Rail',
+                  body: 'Use Styles, Header, Footer, and Settings along the bottom-left rail, or tell AI how to rewrite the selected section. Manual edits are always free.',
+                  action: () => { setMobileView(false); setLeftPanel('styles'); },
+                },
+                {
+                  title: '5. Publish Story & Embed',
+                  body: 'Click Publish story to pin a live snapshot at /s/<slug> with WordPress shortcode, oEmbed, and .zip export—while keeping future edits isolated in your draft.',
+                  action: () => setLeftPanel('sections'),
+                },
+              ];
+              const cur = TOUR_STEPS[tourStep] ?? TOUR_STEPS[0];
+              return (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="pill">Editor Tour · {tourStep + 1}/{TOUR_STEPS.length}</span>
+                    <button className="btn btn-sm" onClick={() => { setShowTour(false); setMobileView(false); setEditorMode('edit'); }}>Close</button>
+                  </div>
+                  <strong style={{ fontSize: '0.96rem' }}>{cur.title}</strong>
+                  <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>{cur.body}</p>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                    <button className="btn btn-sm" onClick={cur.action}>Try this step</button>
+                    <div style={{ display: 'flex', gap: '0.35rem' }}>
+                      <button className="btn btn-sm" disabled={tourStep === 0} onClick={() => setTourStep((s) => Math.max(0, s - 1))}>Back</button>
+                      {tourStep < TOUR_STEPS.length - 1 ? (
+                        <button className="btn btn-sm btn-primary" onClick={() => setTourStep((s) => s + 1)}>Next</button>
+                      ) : (
+                        <button className="btn btn-sm btn-primary" onClick={() => { setShowTour(false); setMobileView(false); setEditorMode('edit'); }}>Done</button>
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
