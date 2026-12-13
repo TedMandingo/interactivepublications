@@ -400,7 +400,7 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
 
           function rgbToHex(val) {
             if (!val || val === 'transparent' || val === 'rgba(0, 0, 0, 0)') return 'transparent';
-            var m = val.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+            var m = val.match(/^rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i);
             if (!m) return val;
             var toHex = function(n) { return ('0' + Math.max(0, Math.min(255, Number(n))).toString(16)).slice(-2); };
             return '#' + toHex(m[1]) + toHex(m[2]) + toHex(m[3]);
@@ -708,6 +708,8 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
               return;
             }
             if (ev.target && ev.target.closest && ev.target.closest('#sc-el-toolbar')) return;
+            var a = ev.target && ev.target.closest ? ev.target.closest('a') : null;
+            if (a) ev.preventDefault();
             var sec = ev.target && ev.target.closest ? ev.target.closest('[data-sc-widget]') : null;
             if (!sec) {
               clearSubPartHighlight();
@@ -716,8 +718,6 @@ export function renderStory(rawPage: Page, opts: RenderOptions = {}): string {
               window.parent.postMessage({ type: 'sc:clear-selection' }, '*');
               return;
             }
-            var a = ev.target.closest('a');
-            if (a) ev.preventDefault();
             var secId = sec.getAttribute('data-sc-widget') || '';
             var widgetType = sec.getAttribute('data-sc-widget-type') || '';
             var directPartEl = ev.target.closest ? ev.target.closest('[data-sc-part]') : null;

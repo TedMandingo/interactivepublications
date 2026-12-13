@@ -3899,6 +3899,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             >
               <iframe
                 ref={iframeRef}
+                data-sc-canvas="true"
                 title="Story Canvas"
                 srcDoc={previewHtml}
                 style={{

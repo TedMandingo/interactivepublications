@@ -159,6 +159,19 @@ describe('Phase 2 & 3 — Render Engine, Scroll Runtime & All Widgets', () => {
     assert.ok(unselectedEditHtml.includes('id="sc-el-toolbar"'));
     assert.equal(unselectedEditHtml.includes('[data-sc-widget=""] { outline:'), false);
     assert.equal(unselectedEditHtml.includes('[data-sc-widget="sec-a"] { outline:'), false);
+
+    const previewModeHtml = renderStory(page);
+    // Every <script> emitted in both Edit and Preview modes must parse cleanly (no template escape bugs like broken regexes)
+    const extractScripts = (doc: string): string[] =>
+      Array.from(doc.matchAll(/<script>([\s\S]*?)<\/script>/g)).map((m) => m[1]);
+    for (const srcDoc of [editHtml, unselectedEditHtml, previewModeHtml]) {
+      const scripts = extractScripts(srcDoc);
+      assert.ok(scripts.length >= 1);
+      for (const code of scripts) {
+        assert.doesNotThrow(() => new Function(code), 'Generated <script> had JS SyntaxError');
+      }
+    }
+    assert.ok(SHARED_RUNTIME_JS.includes("indexOf('about:srcdoc') === 0"));
   });
 
   it('collapses repeated control tweaks into one undo step and reorders sections safely', () => {

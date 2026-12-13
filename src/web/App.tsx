@@ -92,6 +92,18 @@ export function App() {
     navigate('/app');
   };
 
+  const isInsideCanvasIframe =
+    typeof window !== 'undefined' &&
+    window.frameElement &&
+    window.frameElement.getAttribute('data-sc-canvas') === 'true';
+  if (isInsideCanvasIframe) {
+    return (
+      <div style={{ padding: '2rem', textAlign: 'center', fontFamily: 'system-ui' }}>
+        Canvas preview paused to prevent nested editor frames.
+      </div>
+    );
+  }
+
   const isAuthRoute = route === '/login' || route === '/auth/login' || route === '/auth/register';
   const isEditorCanvasRoute = route.startsWith('/editor/');
   const isProtectedRoute = isEditorCanvasRoute || route === '/app' || route === '/settings' || route === '/analytics';

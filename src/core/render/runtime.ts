@@ -550,6 +550,30 @@ export const SHARED_RUNTIME_JS = `
         });
       });
     });
+    // Prevent srcdoc / embedded canvas iframes from navigating into parent SPA routes on link clicks
+    var inSrcdoc = window.location && String(window.location.href).indexOf('about:srcdoc') === 0;
+    if (inSrcdoc || window.self !== window.top) {
+      document.addEventListener('click', function(ev) {
+        var link = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+        if (!link) return;
+        var rawHref = link.getAttribute('href') || '';
+        if (!rawHref || rawHref.charAt(0) === '#') {
+          ev.preventDefault();
+          var targetId = rawHref.slice(1);
+          var targetEl = targetId ? document.getElementById(targetId) : null;
+          if (targetEl && targetEl.scrollIntoView) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+          return;
+        }
+        if (/^https?:\\/\\//i.test(rawHref)) {
+          ev.preventDefault();
+          window.open(rawHref, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        ev.preventDefault();
+      });
+    }
   }
 
   ensureDebugHud();
