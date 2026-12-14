@@ -36,21 +36,27 @@ export function LoginWall({ initialMode = 'login', navigate, onAuthed }: AuthPro
   return (
     <div className="auth-wall">
       <div className="auth-brand" onClick={() => navigate('/')}>
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 2L20 7V17L12 22L4 17V7L12 2Z" fill="#ffffff" />
-          <path d="M12 7L16.5 9.6V14.8L12 17.4L7.5 14.8V9.6L12 7Z" fill="#000000" />
-        </svg>
-        <span>scrollcraft</span>
+        <span style={{ width: 40, height: 40, borderRadius: 999, background: 'linear-gradient(135deg, #a5f3fc 0%, #e9d5ff 100%)', boxShadow: '0 8px 24px rgba(0, 62, 160, 0.25), inset 0 0 0 2px rgba(255,255,255,0.65)', display: 'inline-grid', placeItems: 'center' }}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 3.5C12.4 8.7 15.3 11.6 20.5 12C15.3 12.4 12.4 15.3 12 20.5C11.6 15.3 8.7 12.4 3.5 12C8.7 11.6 11.6 8.7 12 3.5Z" fill="#0f172a" />
+            <circle cx="17.3" cy="17.3" r="1.6" fill="#0f172a" />
+          </svg>
+        </span>
+        <span>SCROLLCRAFT</span>
       </div>
 
       <div className="auth-card">
-        <h1 style={{ margin: '0 0 0.35rem', fontSize: '1.35rem', fontWeight: 700 }}>
-          {mode === 'login' ? 'Sign in' : 'Create your account'}
+        <h1 style={{ margin: '0 0 0.35rem', fontSize: '1.35rem', fontWeight: 800, letterSpacing: '-0.02em' }}>
+          {mode === 'login' ? (
+            <>WELCOME BACK TO <span className="brand-gradient-text">SCROLLCRAFT</span></>
+          ) : (
+            <>CREATE YOUR <span className="brand-gradient-text">SCROLLCRAFT</span> ACCOUNT</>
+          )}
         </h1>
-        <p style={{ margin: '0 0 1.4rem', fontSize: '0.88rem', color: 'rgba(255,255,255,0.65)' }}>
+        <p style={{ margin: '0 0 1.4rem', fontSize: '0.84rem', color: 'var(--muted)' }}>
           {mode === 'login'
-            ? 'Sign in to continue to ScrollCraft'
-            : 'Start free with 50 one-time credits'}
+            ? 'Sign in to continue to your workspace.'
+            : 'Start free with 50 one-time credits.'}
         </p>
 
         {error && <div className="err-box" style={{ marginBottom: '1rem', textAlign: 'left' }}>{error}</div>}
@@ -99,13 +105,13 @@ export function LoginWall({ initialMode = 'login', navigate, onAuthed }: AuthPro
               <label className="label">Password</label>
               <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
             </div>
-            <button type="submit" className="auth-btn-email" style={{ background: '#ffffff', color: '#000000' }}>
-              {mode === 'login' ? 'Continue with email' : 'Create Free Account'}
+            <button type="submit" className="auth-btn-email">
+              {mode === 'login' ? 'Log in' : 'Create Free Account'}
             </button>
           </form>
         )}
 
-        <p style={{ margin: '1.35rem 0 0', fontSize: '0.84rem', color: 'rgba(255,255,255,0.58)' }}>
+        <p style={{ margin: '1.35rem 0 0', fontSize: '0.82rem', color: 'var(--muted)' }}>
           {mode === 'login' ? "Don't have an account? " : 'Already have an account? '}
           <button
             type="button"
@@ -114,13 +120,13 @@ export function LoginWall({ initialMode = 'login', navigate, onAuthed }: AuthPro
               background: 'none',
               border: 0,
               padding: 0,
-              color: '#ffffff',
-              fontWeight: 600,
+              color: '#0077ff',
+              fontWeight: 700,
               font: 'inherit',
               cursor: 'pointer',
             }}
           >
-            {mode === 'login' ? 'Sign up for free' : 'Sign in'}
+            {mode === 'login' ? 'Register' : 'Sign in'}
           </button>
         </p>
       </div>
@@ -134,7 +140,7 @@ export function LoginWall({ initialMode = 'login', navigate, onAuthed }: AuthPro
             marginTop: '0.45rem',
             background: 'none',
             border: 0,
-            color: 'rgba(255,255,255,0.45)',
+            color: 'rgba(255,255,255,0.9)',
             font: 'inherit',
             cursor: 'pointer',
             textDecoration: 'underline',
@@ -273,8 +279,8 @@ export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number)
             </div>
           </div>
 
-          <div className="card" style={{ borderColor: 'rgba(248,113,113,0.4)' }}>
-            <h3 style={{ marginTop: 0, color: '#fecaca' }}>Danger Zone</h3>
+          <div className="card" style={{ borderColor: 'rgba(220,38,38,0.35)' }}>
+            <h3 style={{ marginTop: 0, color: '#dc2626' }}>Danger Zone</h3>
             <p className="muted" style={{ fontSize: '0.84rem' }}>Permanently delete your login, stories, media, and subscriptions.</p>
             <button className="btn btn-sm btn-danger" disabled>Delete Account (contact support)</button>
           </div>
@@ -560,7 +566,7 @@ export function SettingsPage({ onBalanceChange }: { onBalanceChange: (b: number)
               <code style={{ fontSize: '0.8rem', overflowX: 'auto' }}>{mcpCliCmd}</code>
               <button className="btn btn-sm" onClick={() => { navigator.clipboard?.writeText(mcpCliCmd); setMsg('Copied Claude Code MCP command.'); }}>Copy</button>
             </div>
-            <pre style={{ background: '#030a0a', padding: '0.85rem', borderRadius: 10, border: '1px solid var(--border)', overflowX: 'auto', fontSize: '0.78rem', margin: 0 }}>
+            <pre style={{ background: '#0f172a', color: '#e2e8f0', padding: '0.85rem', borderRadius: 10, border: '1px solid var(--border)', overflowX: 'auto', fontSize: '0.78rem', margin: 0 }}>
 {JSON.stringify({
   mcpServers: {
     scrollcraft: {

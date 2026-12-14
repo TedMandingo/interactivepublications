@@ -218,16 +218,17 @@ function ColorControlRow({
       {isOpen && (
         <div
           style={{
-            background: '#0b0b10',
-            border: '1px solid rgba(59, 130, 246, 0.55)',
-            borderRadius: 10,
+            background: 'var(--surface-solid)',
+            border: '1px solid rgba(14, 165, 233, 0.45)',
+            borderRadius: 12,
             padding: '0.55rem',
+            boxShadow: 'var(--shadow-card)',
             display: 'grid',
             gap: '0.5rem',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.7rem' }}>
-            <strong style={{ color: '#e4e4e7' }}>{label} Picker</strong>
+            <strong style={{ color: 'var(--text)' }}>{label} Picker</strong>
             <button type="button" className="btn btn-sm" style={{ padding: '0.1rem 0.4rem', fontSize: '0.68rem' }} onClick={onToggleOpen}>Done</button>
           </div>
           <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
@@ -260,7 +261,7 @@ function ColorControlRow({
                   style={{
                     height: 22,
                     borderRadius: 6,
-                    border: displayColor.toLowerCase() === sw.toLowerCase() ? '2px solid #3b82f6' : '1px solid rgba(255,255,255,0.2)',
+                    border: displayColor.toLowerCase() === sw.toLowerCase() ? '2px solid #0077ff' : '1px solid rgba(15,23,42,0.18)',
                     background: sw,
                     cursor: 'pointer',
                   }}
@@ -376,7 +377,7 @@ function ImageChooserPanel({
       {previewSrc ? (
         <div style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border)', background: 'var(--bg)' }}>
           <img src={previewSrc} alt="Current image" style={{ width: '100%', height: 112, objectFit: 'cover', display: 'block' }} />
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.45rem', background: 'rgba(10,12,18,0.82)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.45rem', background: 'rgba(255,255,255,0.92)', borderTop: '1px solid var(--border)' }}>
             <button type="button" className="btn btn-sm btn-primary" onClick={() => setChooserOpen(!chooserOpen)}>
               {chooserOpen ? 'Hide options' : 'Change image'}
             </button>
@@ -996,7 +997,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
   function renderGenerationModal() {
     return (
-      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.52)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
         <div className="card" style={{ width: '100%', maxWidth: 760, maxHeight: '90vh', overflowY: 'auto', display: 'grid', gap: '1rem', background: 'var(--surface-solid)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={{ margin: 0 }}>AI Story Generator (4 Stages)</h2>
@@ -1569,7 +1570,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             <span className="muted">&#8250;</span>
             <button
               className="btn btn-sm"
-              style={{ padding: '0.12rem 0.45rem', fontSize: '0.7rem', color: !selectedSubPart ? '#ffffff' : '#93c5fd', borderColor: '#3b82f666' }}
+              style={{
+                padding: '0.12rem 0.45rem',
+                fontSize: '0.7rem',
+                background: !selectedSubPart ? 'var(--grad-cta)' : 'rgba(14, 165, 233, 0.1)',
+                color: !selectedSubPart ? '#ffffff' : '#0369a1',
+                borderColor: !selectedSubPart ? 'transparent' : 'rgba(14, 165, 233, 0.35)',
+              }}
               title="Select whole widget"
               onClick={() => {
                 setSelectedSubPart(null);
@@ -1584,7 +1591,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
                 <span className="muted">&#8250;</span>
                 <button
                   className="btn btn-sm"
-                  style={{ padding: '0.12rem 0.42rem', fontSize: '0.68rem', color: '#93c5fd' }}
+                  style={{ padding: '0.12rem 0.42rem', fontSize: '0.68rem', color: '#0369a1' }}
                   onClick={() => {
                     setSelectedSubPart(parentItemPath);
                     iframeRef.current?.contentWindow?.postMessage({ type: 'sc:clear-subpart', partPath: parentItemPath }, '*');
@@ -1597,7 +1604,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
             {selectedSubPart && (
               <>
                 <span className="muted">&#8250;</span>
-                <span className="pill" style={{ fontSize: '0.68rem', borderColor: '#3b82f6', color: '#bfdbfe' }}>
+                <span className="pill" style={{ fontSize: '0.68rem', borderColor: '#0ea5e9', color: '#0369a1' }}>
                   {formatPartLabel(selectedSubPart)}
                 </span>
               </>
@@ -1615,13 +1622,13 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
         {/* Part of ... strip with Select widget button */}
         {selectedSubPart && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', background: 'rgba(59, 130, 246, 0.12)', border: '1px solid rgba(59, 130, 246, 0.35)', borderRadius: 7, padding: '0.3rem 0.5rem', fontSize: '0.72rem' }}>
-            <span style={{ color: '#bfdbfe', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', background: 'linear-gradient(135deg, rgba(14, 165, 233, 0.12), rgba(196, 181, 253, 0.16))', border: '1px solid rgba(14, 165, 233, 0.3)', borderRadius: 8, padding: '0.3rem 0.5rem', fontSize: '0.72rem' }}>
+            <span style={{ color: '#0369a1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               Part of <strong>{selectedDef.name}</strong>
             </span>
             <button
-              className="btn btn-sm"
-              style={{ padding: '0.12rem 0.45rem', fontSize: '0.69rem', background: '#3b82f6', borderColor: '#3b82f6', color: '#fff' }}
+              className="btn btn-sm btn-primary"
+              style={{ padding: '0.12rem 0.5rem', fontSize: '0.69rem' }}
               onClick={() => {
                 setSelectedSubPart(null);
                 setInspectorMode('widget');
@@ -1942,7 +1949,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
     return (
       <div style={{ display: 'grid', gap: '0.6rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem' }}>
-          <span className="pill" style={{ borderColor: 'rgba(34, 197, 94, 0.45)', color: '#86efac' }}>Free · 0 credits</span>
+          <span className="pill" style={{ background: 'rgba(16, 185, 129, 0.12)', borderColor: 'rgba(5, 150, 105, 0.32)', color: '#047857' }}>Free · 0 credits</span>
           {computedStyles && (
             <span className="muted" style={{ fontSize: '0.68rem' }} title="Live computed values from rendered canvas">
               Live rendered values
@@ -3919,7 +3926,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
       {/* Add Element / Section Modal */}
       {showAddModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.52)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
           <div className="card" style={{ width: '100%', maxWidth: 840, maxHeight: '85vh', overflowY: 'auto', background: 'var(--surface-solid)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
               <h2 style={{ margin: 0 }}>Add Element ({widgets.length} Widgets)</h2>
@@ -3961,7 +3968,7 @@ export function EditorPage({ storyId, navigate, onBalanceChange, balance }: Prop
 
       {/* Publish & Export Modal */}
       {showPublishModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.52)', backdropFilter: 'blur(6px)', zIndex: 80, display: 'grid', placeItems: 'center', padding: '1rem' }}>
           <div className="card" style={{ width: '100%', maxWidth: 640, display: 'grid', gap: '0.9rem', background: 'var(--surface-solid)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ margin: 0 }}>Publish &amp; Export</h2>

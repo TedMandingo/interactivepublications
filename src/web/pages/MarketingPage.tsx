@@ -63,7 +63,7 @@ export function MarketingPage({ route, navigate, onUseTemplate, isAuthed }: Prop
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left' }}>
                     <th style={{ padding: '0.75rem' }}>Capability</th>
-                    <th style={{ padding: '0.75rem', color: '#a5b4fc' }}>ScrollCraft</th>
+                    <th style={{ padding: '0.75rem', color: '#0077ff' }}>ScrollCraft</th>
                     <th style={{ padding: '0.75rem' }}>{comp.name}</th>
                   </tr>
                 </thead>

@@ -137,11 +137,19 @@ export function App() {
         <div>
           <div className="brand">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }} onClick={() => navigate('/')}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M12 2L20 7V17L12 22L4 17V7L12 2Z" fill="#ffffff" />
-                <path d="M12 7L16.5 9.6V14.8L12 17.4L7.5 14.8V9.6L12 7Z" fill="#09090b" />
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="sc-aurora-mark" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#d8b4fe" />
+                    <stop offset="50%" stopColor="#38bdf8" />
+                    <stop offset="100%" stopColor="#0077ff" />
+                  </linearGradient>
+                </defs>
+                <circle cx="12" cy="12" r="11" fill="url(#sc-aurora-mark)" />
+                <path d="M12 5.5C12.3 9.2 14.8 11.7 18.5 12C14.8 12.3 12.3 14.8 12 18.5C11.7 14.8 9.2 12.3 5.5 12C9.2 11.7 11.7 9.2 12 5.5Z" fill="#0f172a" />
+                <circle cx="16.2" cy="16.2" r="1.35" fill="#0f172a" />
               </svg>
-              {sidebarOpen && <span>scrollcraft</span>}
+              {sidebarOpen && <span className="brand-gradient-text">scrollcraft</span>}
             </span>
             <button
               className="btn btn-sm"

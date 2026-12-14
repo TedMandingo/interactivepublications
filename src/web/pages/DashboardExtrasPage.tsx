@@ -344,7 +344,7 @@ export function HelpCenterPage({
             {activeArticle.sections.map((sec) => (
               <div key={sec.heading} className="card" style={{ display: 'grid', gap: '0.4rem' }}>
                 <h2 style={{ margin: 0, fontSize: '1.1rem' }}>{sec.heading}</h2>
-                <p style={{ margin: 0, color: '#d4d4d8' }}>{sec.body}</p>
+                <p style={{ margin: 0, color: 'var(--text-soft)' }}>{sec.body}</p>
               </div>
             ))}
             {activeCategory.slug === 'elements' && (
